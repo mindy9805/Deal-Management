@@ -1,0 +1,8 @@
+_private/
+.agentflow/
+.env
+.env.*
+.claude/settings.local.json
+supabase/.temp/
+node_modules/
+.DS_Store
