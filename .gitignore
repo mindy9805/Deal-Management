@@ -2,7 +2,9 @@ _private/
 .agentflow/
 .env
 .env.*
+!.env.example
 .claude/settings.local.json
 supabase/.temp/
 node_modules/
+dist/
 .DS_Store
