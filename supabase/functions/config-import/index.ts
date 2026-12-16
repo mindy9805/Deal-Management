@@ -10,7 +10,7 @@
 // 讀 xlsx：SheetJS 0.20.3，從官方網站載入，版本寫死，不在 package.json（設計 Q-022-3）。
 // 不計算金額（CORE-03）；算例驗算在步驟 5 接上（CALC-05）。資料庫用 fetch 呼叫，不另加套件。
 import * as XLSX from 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs'
-import { parseConfigBook } from './config-book.js'
+import { configNameOf, parseConfigBook } from './config-book.js'
 import { diffParams } from './params.js'
 import { parseRoster } from './roster.js'
 
@@ -100,7 +100,7 @@ type Who = { person: { id: string }; client: { code: string }; role: string }
 
 // 產業設定檔（R-10）：檢查 → 比對試算參數 → 存成新版本（狀態由資料庫決定）
 async function importConfig(token: string, who: Who, fileName: string, bytes: Uint8Array, book: ReturnType<typeof toBook>) {
-  const configName = fileName.replace(/\.xlsx$/i, '').trim()
+  const configName = configNameOf(fileName) // CORE-01：設定名稱＝檔名去掉 .xlsx
   const code = who.client.code
   const checked = parseConfigBook(book)
 
@@ -145,7 +145,8 @@ async function importConfig(token: string, who: Who, fileName: string, bytes: Ui
 
   // 這家用哪一份設定（clients.config_file，CORE-01）；檔名不同時提醒，匯入照樣存
   const client = await rest(`clients?select=config_file&code=eq.${enc(code)}`, { token })
-  const usedName = client.data?.[0]?.config_file ?? null
+  // 「產業設定檔」欄的值可能帶 .xlsx，回傳前統一成設定名稱（CORE-01）
+  const usedName = client.data?.[0]?.config_file ? configNameOf(client.data[0].config_file) : null
   return reply(200, {
     kind: 'config',
     ...saved.data,

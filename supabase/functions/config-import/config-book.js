@@ -31,6 +31,14 @@ const NUMBER = /^-?\d+(\.\d+)?$/
 
 const SUGGEST_FORMULA = '改成試算說明 §4 支援的寫法：代碼、數字、"文字"、+ - * / ( )、比較符號、if、ceil、round、days_between'
 
+// 設定名稱（CORE-01）：檔名或試用客戶設定「產業設定檔」欄的值，去掉前後空白與結尾的 .xlsx。
+// 「產業設定檔」欄的值帶 .xlsx（例：設定甲.xlsx），版本表存的名稱不帶；比對一律先經過這裡。
+// 之後讀生效版（例如步驟 5 試算）也要用它，才對得到同一份設定。
+export function configNameOf(name) {
+  if (name === null || name === undefined) return ''
+  return String(name).trim().replace(/\.xlsx$/i, '').trim()
+}
+
 // 格子 → 去掉前後空白的文字；空格子是空字串。Excel 的數字格轉成文字（例如 0.25 → "0.25"）
 export function cellText(v) {
   if (v === null || v === undefined) return ''
