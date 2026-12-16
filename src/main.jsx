@@ -1,6 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
+// 全站樣式：Design System 的 token（照抄不改）與 mockup 的元件樣式（e-1）。要放在 index.css 前面。
+import './styles/tokens.css'
+import './styles/app.css'
 import './index.css'
 import App from './App.jsx'
 

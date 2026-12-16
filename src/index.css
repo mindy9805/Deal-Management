@@ -9,7 +9,8 @@ body {
   margin: 0;
 }
 
-main {
+/* 只給沒有用共用外框（AppShell）的頁面；外框的內容區 .cd-main 由 app.css 排版（e-1） */
+main:not(.cd-main) {
   max-width: 960px;
   margin: 0 auto;
   padding: 32px 24px;
