@@ -1,6 +1,7 @@
 // W10「試用客戶設定與人員名單」頁籤（mockup wf10x2；PERM-04、CORE-02、CORE-07、TECH-02；1-c）。
 // 業務主管新增、編輯、停用人員，存檔馬上生效。總經理那一列只有總經理能改（A-024）：
-// 畫面不給按，資料庫觸發器 app.guard_people_gm() 也會擋。xlsx 匯入在 1-d（T-9）。
+// 畫面不給按，資料庫觸發器 app.guard_people_gm() 也會擋。
+// 匯入試用客戶設定.xlsx（1-d，T-9；R-11、AC-13）：後端函式 config-import 檢查後，用登入者的權杖寫入，列級權限照樣把關。
 import { useState } from 'react'
 import Button from '../../components/Button.jsx'
 import DataTable from '../../components/DataTable.jsx'
@@ -10,6 +11,8 @@ import { supabase } from '../../lib/supabase.js'
 import { useSession } from '../../lib/session.js'
 import { canEditPerson, lockedFields, roleOptions, ROLE_LABELS, validatePerson } from './w10-core.js'
 import { noRowsError, readableError, useRows } from './data.js'
+import { errorRows, rosterSummary } from './configs-core.js'
+import { uploadImport } from './import-api.js'
 import { Field, Loading, Notice } from './ui.jsx'
 
 const ROLE_ORDER = { gm: 0, manager: 1, sales: 2 }
@@ -30,6 +33,10 @@ export default function PeopleTab() {
   const [saveError, setSaveError] = useState(null)
   const [saved, setSaved] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [file, setFile] = useState(null)
+  const [importing, setImporting] = useState(false)
+  const [imported, setImported] = useState(null) // 匯入結果（後端回傳）
+  const [importError, setImportError] = useState(null)
 
   const c = company.rows?.[0]
   const list = (people.rows ?? [])
@@ -69,6 +76,24 @@ export default function PeopleTab() {
     people.reload()
   }
 
+  // R-11：整份檢查沒錯才寫入；總經理列略過（Q-042-1 A）、只匯入本公司的人（PERM-02）
+  async function runImport() {
+    if (!file) return
+    setImporting(true)
+    setImported(null)
+    setImportError(null)
+    setSaved(null)
+    const { data, error } = await uploadImport('roster', file)
+    setImporting(false)
+    if (error) {
+      setImportError(error)
+      return
+    }
+    setImported(data)
+    if (data.ok) people.reload()
+  }
+  const importInfo = imported && rosterSummary(imported)
+
   const set = (key) => (ev) => setEditing({ ...editing, [key]: key === 'active' ? ev.target.checked : ev.target.value })
   // 編輯中的人如果原本是業務主管以外的角色，選單照 roleOptions；總經理列根本打不開
   const options = roleOptions(role)
@@ -77,9 +102,17 @@ export default function PeopleTab() {
   return (
     <div className="app-stack" data-rule="PERM-04、CORE-02、CORE-07、TECH-02">
       <div className="app-grid-2">
-        <section className="app-upload" aria-label="匯入試用客戶設定">
-          <p>匯入 試用客戶設定.xlsx</p>
-          <p className="app-muted">xlsx 匯入在下一步（步驟 1-d）製作；現在請直接在下面的人員名單新增或編輯。</p>
+        <section className="app-upload" aria-label="匯入試用客戶設定" data-rule="PERM-04、CORE-07">
+          <label htmlFor="w10-roster">匯入 試用客戶設定.xlsx</label>
+          <input id="w10-roster" type="file" accept=".xlsx" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <p className="app-muted">
+            只匯入本公司的人；同信箱的人會更新，新信箱會新增，馬上生效。總經理那一列略過，由總經理自己維護。
+          </p>
+          <div className="app-row">
+            <Button kind="primary" onClick={runImport} disabled={!file || importing}>
+              {importing ? '匯入中…' : '匯入'}
+            </Button>
+          </div>
         </section>
         <section className="app-stack-sm" aria-labelledby="w10-company">
           <h2 id="w10-company" className="app-h3">
@@ -109,6 +142,18 @@ export default function PeopleTab() {
         <h2 id="w10-staff" className="app-h2">
           人員名單（信箱就是登入帳號）
         </h2>
+        {importError && <Notice kind="danger" label="沒有匯入">{importError}</Notice>}
+        {importInfo && (
+          <div className="cd-notice app-stack-sm" role={importInfo.kind === 'danger' ? 'alert' : 'status'} data-rule="R-11">
+            <StatusTag kind={importInfo.kind}>{importInfo.label}</StatusTag>
+            {importInfo.lines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+            {!imported.ok && (
+              <DataTable caption="試用客戶設定錯誤" columns={['分頁', '列號', '欄位', '原因', '建議']} rows={errorRows(imported.errors)} />
+            )}
+          </div>
+        )}
         {saved && <Notice kind="success" label="已存檔">{saved}</Notice>}
         {people.error && <Notice kind="danger" label="讀取失敗">{people.error}</Notice>}
         <div className="app-grid-main-side">
