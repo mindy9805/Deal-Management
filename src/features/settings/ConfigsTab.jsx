@@ -11,7 +11,7 @@ import { dateTime } from '../../lib/format.js'
 import { supabase } from '../../lib/supabase.js'
 import { useSession } from '../../lib/session.js'
 import {
-  STATUS_INFO, configNameNote, errorRows, importSummary, paramRows, pendingFor, stepResult, validateRejectNote,
+  STATUS_INFO, configFileLabel, configNameNote, errorRows, importSummary, paramRows, pendingFor, stepResult, validateRejectNote,
   versionLabel, versionNote,
 } from './configs-core.js'
 import { readableError, useRows } from './data.js'
@@ -42,7 +42,7 @@ export default function ConfigsTab() {
   const [reviewError, setReviewError] = useState(null)
 
   const rows = versions.rows ?? []
-  const usedName = company.rows?.[0]?.config_file ?? null
+  const usedFile = configFileLabel(company.rows?.[0]?.config_file) // CORE-01：帶不帶 .xlsx 都顯示成一個 .xlsx
   const pending = pendingFor(rows)
   const activeNo = (name) => rows.find((v) => v.config_name === name && v.status === 'active')?.version_no ?? null
 
@@ -109,9 +109,9 @@ export default function ConfigsTab() {
         <h2 id="w10-versions" className="app-h2">
           產業設定檔版本
         </h2>
-        {usedName && (
+        {usedFile && (
           <p className="app-sm app-muted" data-rule="CORE-01">
-            貴公司報價試算使用的設定檔：{usedName}.xlsx
+            貴公司報價試算使用的設定檔：{usedFile}
           </p>
         )}
         {versions.error && <Notice kind="danger" label="讀取失敗">{versions.error}</Notice>}
@@ -153,7 +153,7 @@ export default function ConfigsTab() {
             </div>
           </section>
           <p className="app-sm app-muted" data-rule="CORE-01、CALC-04">
-            檔名就是設定名稱（例如 {usedName ?? '設定檔名稱'}.xlsx）。匯入後依序檢查結構、公式；通過才生效，有錯就沿用舊版並列出分頁、列號與原因。試算參數有變動時要總經理覆核才生效。
+            檔名就是設定名稱（例如 {usedFile ?? '設定檔名稱.xlsx'}）。匯入後依序檢查結構、公式；通過才生效，有錯就沿用舊版並列出分頁、列號與原因。試算參數有變動時要總經理覆核才生效。
           </p>
         </div>
       )}

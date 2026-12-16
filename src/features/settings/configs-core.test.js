@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  STATUS_INFO, versionLabel, stepResult, importSummary, errorRows, paramRows, configNameNote, rosterSummary, pendingFor, versionNote, validateRejectNote,
+  STATUS_INFO, versionLabel, stepResult, importSummary, errorRows, paramRows, configNameNote, rosterSummary, pendingFor, versionNote, validateRejectNote, configFileLabel,
 } from './configs-core.js'
 
 test('五種狀態都有中文與顏色', () => {
@@ -107,4 +107,15 @@ test('人員匯入：對到已停用的人要列出來，說明仍是停用（Q-
   assert.ok(r.lines.includes('第 4 列：乙目前是停用，匯入只更新資料，仍是停用；要恢復請在下面的名單編輯。'))
   // 舊格式（沒有 still_inactive）也不會壞
   assert.equal(rosterSummary({ ok: true, inserted: 1, updated: 0, skipped: [], other_company_rows: 0, errors: [] }).kind, 'success')
+})
+
+test('客戶設定的「產業設定檔」帶或不帶 .xlsx 都對得上，畫面不會出現 .xlsx.xlsx（CORE-01）', () => {
+  assert.equal(configNameNote('設定甲', '設定甲.xlsx'), null)
+  assert.equal(configNameNote('設定甲', ' 設定甲.XLSX '), null)
+  const note = configNameNote('設定乙', '設定甲.xlsx')
+  assert.match(note, /（設定甲\.xlsx）/)
+  assert.doesNotMatch(note, /\.xlsx\.xlsx/)
+  assert.equal(configFileLabel('設定甲'), '設定甲.xlsx')
+  assert.equal(configFileLabel('設定甲.xlsx'), '設定甲.xlsx')
+  assert.equal(configFileLabel(null), null)
 })

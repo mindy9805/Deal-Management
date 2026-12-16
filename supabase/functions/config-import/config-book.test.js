@@ -2,7 +2,7 @@
 // 這裡用自己編的小設定檔（代碼、數字都是範例），不放真設定檔的內容；真檔案的測試在 config-files.test.js。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseConfigBook, CONFIG_SHEETS, cellText } from './config-book.js'
+import { parseConfigBook, CONFIG_SHEETS, cellText, configNameOf } from './config-book.js'
 
 const rows = (list, first = 1) => list.map((values, i) => ({ row: first + i, values }))
 
@@ -204,4 +204,13 @@ test('Excel 數字格轉成文字：去掉浮點尾數、不用科學記號（CA
   assert.equal(cellText(0), '0')
   assert.equal(cellText(' 文字 '), '文字')
   assert.equal(cellText(true), 'true')
+})
+
+test('設定名稱：去掉 .xlsx 與前後空白，帶不帶副檔名都是同一份（CORE-01；試用客戶設定的「產業設定檔」欄帶 .xlsx）', () => {
+  assert.equal(configNameOf('設定甲.xlsx'), '設定甲')
+  assert.equal(configNameOf('設定甲'), '設定甲')
+  assert.equal(configNameOf(' 設定甲.XLSX '), '設定甲')
+  assert.equal(configNameOf('設定甲.xlsx.bak'), '設定甲.xlsx.bak') // 只去掉結尾的 .xlsx
+  assert.equal(configNameOf(null), '')
+  assert.equal(configNameOf(undefined), '')
 })

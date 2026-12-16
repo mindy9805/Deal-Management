@@ -44,9 +44,18 @@ export function paramRows(changes) {
 }
 
 // 這家用哪一份設定檔由試用客戶設定的「產業設定檔」欄決定（CORE-01）；檔名不同時提醒
+// 「產業設定檔」欄的值可能帶 .xlsx，版本表的名稱不帶：比對前兩邊都去掉（和後端 configNameOf 同一規則）
+const nameKey = (name) => String(name ?? '').trim().replace(/\.xlsx$/i, '').trim()
+
+// 顯示用的檔名：一律只有一個 .xlsx
+export function configFileLabel(name) {
+  if (name === null || name === undefined || nameKey(name) === '') return null
+  return `${nameKey(name)}.xlsx`
+}
+
 export function configNameNote(configName, usedName) {
-  if (!usedName || configName === usedName) return null
-  return `這份檔名和貴公司使用的設定檔（${usedName}.xlsx）不同：已存成另一份設定，報價試算不會用到它。要更新請用原檔名匯入。`
+  if (!usedName || nameKey(configName) === nameKey(usedName)) return null
+  return `這份檔名和貴公司使用的設定檔（${configFileLabel(usedName)}）不同：已存成另一份設定，報價試算不會用到它。要更新請用原檔名匯入。`
 }
 
 // 每份設定檔還在等覆核的版本（資料庫保證一份設定同時最多一個；保險起見只取版本號最大的）
