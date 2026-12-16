@@ -20,7 +20,11 @@ export const isSupabaseConfigured = isHttpUrl(supabaseUrl) && supabaseAnonKey !=
 
 // 沒設定好時不建立連線，supabase 是 null：createClient 遇到空的或格式錯的網址會直接出錯，整個網頁會變空白。
 // 其他檔案使用前先看 isSupabaseConfigured。
-export const supabase = isSupabaseConfigured ? createClient(supabaseUrl, supabaseAnonKey) : null
+// 登入用 PKCE 流程（TECH-03）：登入連結點完，結果用網址問號後面的 ?code= 帶回，不放在 # 後面，
+// 才不會和 hash 路由打架。限制：登入連結要在送出登入要求的同一個瀏覽器打開。
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, { auth: { flowType: 'pkce' } })
+  : null
 
 // 實際問 Supabase 一次，確認網址對、公開金鑰被接受。
 // 用登入服務的公開設定網址，不需要任何資料表。回傳 { ok, reason }，reason 只說原因，不含網址或金鑰的值。
