@@ -1,21 +1,21 @@
 // 角色、選單與按鈕權限（照 mockup js/roles.js；PERM-01、PERM-03、PERM-04）。
 // 這裡只決定「選單和按鈕怎麼顯示」。真正擋資料的是資料庫的列級權限（PERM-02、NFR-05），
-// 擋網址的路由守門在步驟 1-b 做。
+// 擋網址的路由守門在 src/App.jsx（步驟 1-b）。
 
-// 各畫面的網址（hash 網址，TECH-03）。整個專案只寫在這裡。
-// 暫定用畫面編號；正式網址由步驟 1-b 列路由表時決定，定案後只改這裡。
+// 各畫面的網址（hash 網址，TECH-03）。整個專案只寫在這裡，路由表（src/App.jsx）也從這裡讀。
+// 步驟 1-b 定案，之後不改。W04～W07 是案件內的畫面，網址帶案件編號 :caseNo。
 const PATHS = {
   login: '/login',
-  w01: '/w01',
-  w02: '/w02',
-  w03: '/w03',
-  w04: '/w04',
-  w05: '/w05',
-  w06: '/w06',
-  w07: '/w07',
-  w08: '/w08',
-  w09: '/w09',
-  w10: '/w10',
+  w01: '/todo',
+  w02: '/inbox',
+  w03: '/cases',
+  w04: '/cases/:caseNo/requirements',
+  w05: '/cases/:caseNo/followups',
+  w06: '/cases/:caseNo/calc',
+  w07: '/cases/:caseNo/quote',
+  w08: '/approvals',
+  w09: '/reports',
+  w10: '/settings',
 }
 
 // 三種系統角色（PERM-01）。pages：可進的畫面；edit＝可操作、readonly＝唯讀。
@@ -76,8 +76,14 @@ export function getRole(role) {
   return ROLES[role] || null
 }
 
-export function pathOf(page) {
+// 路由表用的網址樣式，例 routePath('w06') → '/cases/:caseNo/calc'
+export function routePath(page) {
   return PATHS[page] || '/'
+}
+
+// 實際要去的網址，例 pathOf('w06', { caseNo: 'C-001' }) → '/cases/C-001/calc'
+export function pathOf(page, params = {}) {
+  return routePath(page).replace(/:(\w+)/g, (_, key) => encodeURIComponent(params[key] ?? ''))
 }
 
 // 該角色的左側選單：[{ page, label, path }]
