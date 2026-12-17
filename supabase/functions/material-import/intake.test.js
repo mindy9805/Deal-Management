@@ -1,10 +1,10 @@
-// 收檔、重複上傳只算一次、分批與中斷接續的測試（步驟 2 里程碑 2-a）。執行：node --test
+// 收檔、重複上傳只算一次、分批與中斷接續、排除雜訊與歸戶流程的測試（步驟 2 里程碑 2-a、2-b）。執行：node --test
 // 規則：INT-01、INT-08、INT-11、TECH-03、NFR-01；設計 R-1、R-5、R-12、AC-7、AC-8、INV-5、INV-6。
 // 資料庫與檔案儲存區用記憶體裡的假資料；真的資料庫由 supabase/tests/database 與 tests/acceptance 檢查。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AiError, createAi } from '../_shared/ai/index.js'
-import { MAX_TRIES, receiveFile, retryFile, runBatch } from './intake.js'
+import { MAX_TRIES, matchAll, receiveFile, retryFile, runBatch } from './intake.js'
 
 const client = { code: 'T1', name: '虛構一號公司', domain: 't1.example.test', staff: [], baseDate: '2026-10-14' }
 const buf = (s) => new Uint8Array(Buffer.from(s, 'utf8'))
@@ -211,7 +211,7 @@ test('1 MB 的怪檔案也很快讀完，不會用光後端函式的 2 秒（TEC
   const head = 'From: a@client.example.test\nDate: Mon, 12 Oct 2026 13:25:00 +0800\nSubject: x\n'
   for (const [name, text] of [
     ['筆記_某甲_1001.txt', `x${' '.repeat(big)}y`], ['筆記_某甲_1002.txt', 'a'.repeat(big)], ['筆記_某甲_1003.txt', '-'.repeat(big)],
-    ['a.eml', `${head}Content-Transfer-Encoding: quoted-printable\n\nx${' '.repeat(big)}y`], ['b.eml', `From: ${'a'.repeat(big)}\n\nx`], ['c.eml', `${head}\n${'---------- 轉寄的郵件 ----------\n'.repeat(20000)}`],
+    ['a.eml', `${head}Content-Transfer-Encoding: quoted-printable\n\nx${' '.repeat(big)}y`], ['b.eml', `From: ${'a'.repeat(big)}\n\nx`], ['d.eml', `${head}To: ${'a'.repeat(big)}\n\nx`], ['c.eml', `${head}\n${'---------- 轉寄的郵件 ----------\n'.repeat(20000)}`],
   ]) {
     const s = setup()
     await s.send(name, text)
@@ -219,4 +219,44 @@ test('1 MB 的怪檔案也很快讀完，不會用光後端函式的 2 秒（TEC
     await s.run()
     assert.ok(performance.now() - t0 < 700, `${name} 花了 ${Math.round(performance.now() - t0)} 毫秒`)
   }
+})
+
+test('電子報、自動回覆讀完就略過並註明原因，不問 AI；一般來信記下指紋（INT-02、INT-03）', async () => {
+  const s = setup()
+  const head = 'From: chen@food.example.test\nTo: a@t1.example.test\nDate: Mon, 12 Oct 2026 13:25:00 +0800\n'
+  await s.send('電子報.eml', `${head}Subject: x\nList-Unsubscribe: <x>\n\n特價`)
+  await s.send('自動.eml', `${head}Subject: x\nAuto-Submitted: auto-replied\n\n休假中`)
+  await s.send('一般.eml', `${head}Subject: x\n\n範例食品詢價`)
+  await s.run()
+  assert.deepEqual(s.rows.map((r) => [r.status, r.skip_reason ?? null]), [['skipped', 'newsletter'], ['skipped', 'auto_reply'], ['identified', null]])
+  assert.equal(s.t.aiCalls, 1)
+  assert.equal(s.rows[1].content.text, '休假中', '內容留著，要記到案件備註')
+  assert.match(s.rows[2].dedupe_key, /^[0-9a-f]{64}$/)
+})
+
+// 歸戶：讀資料 → 比對 → 一次寫入。規則在 match.test.js，這裡只測流程
+function matching({ stale = 0 } = {}) {
+  const t = { loads: 0, saved: [] }
+  const material = { id: 'm1', kind: 'note', status: 'identified', assign_status: null, skip_reason: null, dedupe_key: null, file_name: '筆記_某甲_1007.txt', material_date: '2026-10-07', material_time: null, content: { text: '', author: '某甲' }, identity: { companies: ['範例食品'], contact: '陳小姐', email: null, email_ambiguous: false } }
+  const store = {
+    loadForMatch: async () => { t.loads++; return { materials: [material], settled: [], cases: t.loads > 1 ? [{ id: 'c1', customer_name: '範例食品', contact_name: '陳測試', contact_email: null, status: '進行中' }] : [], aliases: [] } },
+    saveMatch: async (plan, seen) => { t.saved.push([plan, seen]); return t.saved.length > stale },
+  }
+  return { t, run: () => matchAll({ store, client: { ...client, activeStaff: ['王某甲'] }, newId: () => 'new1' }) }
+}
+
+test('歸戶一次寫入；寫入前要核對看到的案件數（TECH-03）', async () => {
+  const s = matching()
+  await s.run()
+  assert.deepEqual([s.t.saved.length, s.t.saved[0][1], s.t.saved[0][0].cases.length], [1, 0, 1])
+})
+
+test('比對到一半有人開了新案：重讀再比對，不會開成兩案（AC-7、INV-6）', async () => {
+  const s = matching({ stale: 1 })
+  await s.run()
+  assert.deepEqual([s.t.loads, s.t.saved[1][1], s.t.saved[1][0].cases.length, s.t.saved[1][0].materials[0].case_id], [2, 1, 0, 'c1'])
+})
+
+test('一直有人在改就停下來，不會無限重試', async () => {
+  await assert.rejects(matching({ stale: 99 }).run(), /同時/)
 })

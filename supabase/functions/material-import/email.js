@@ -1,6 +1,7 @@
 // 信件（.eml）：解碼內文、從轉寄區塊挖出客戶原文（INT-01；設計 R-2）。純程式，不連網路、不加套件。
 // 轉寄信的寄件人、日期、主旨、內文一律用客戶原信的，因為相對日期以客戶說話那天為準（REQ-05）。
 import { ReadError, decodeText, hm, tidy, ymd } from './bytes.js'
+import { noiseOf } from './noise.js'
 
 // 信件結構先用「一個位元組＝一個字」處理，內容才照各段的編碼解
 const toRaw = (bytes) => {
@@ -133,28 +134,40 @@ function forwards(text) {
   })
 }
 
-// 回傳 { ok, kind, date, time, content }，或 { ok: false, error: { code, message } }
+// 所有收件人的信箱：判斷這封信是寄給哪家的（INT-06）
+const recipients = (headers) => [...new Set(`${headers.to ?? ''},${headers.cc ?? ''}`.toLowerCase().split(/[\s<>"',;:()]+/).filter((v) => /.@./.test(v)))]
+
+// 回傳 { ok, kind, date, time, content, noise }，或 { ok: false, error: { code, message } }。noise 見 noise.js
 export function parseEmail(bytes, { ownDomain }) {
   try {
     const raw = toRaw(bytes)
     const { headers } = split(raw)
     const sender = address(headerText(headers.from ?? ''))
     if (!sender) throw new ReadError('not_email', '這不是一封完整的信（找不到寄件人）')
+    const outerSubject = headerText(headers.subject ?? '')
+    const sent = headerDate(headers.date ?? '')
+    // 電子報不看內文：只有網頁版的也要能略過，不算讀取失敗（INT-02）
+    if (noiseOf(headers, []) === 'newsletter') {
+      return { ok: true, kind: 'email', date: sent?.date ?? null, time: sent?.time ?? null, content: { text: '', from: sender, subject: outerSubject }, noise: 'newsletter' }
+    }
     const body = plainText(raw)
     const text = body === null ? '' : tidy(body)
     if (!text) throw new ReadError('no_text', '信裡沒有純文字內容')
 
     const own = isOwn(sender.email, ownDomain)
     const original = forwards(text).find((f) => !isOwn(f.from.email, ownDomain)) // 同事之間可能轉了好幾次
-    const when = original ? blockDate(original.date) : headerDate(headers.date ?? '')
+    const when = original ? blockDate(original.date) : sent
     if (!when) throw new ReadError('date', original ? '讀不到客戶原信的日期' : '讀不到信件的日期')
     if (original && !original.body) throw new ReadError('no_text', '轉寄信裡沒有客戶原文')
+    const subject = original ? original.subject : outerSubject
     return {
-      ok: true, kind: 'email', ...when,
+      ok: true, kind: 'email', ...when, noise: noiseOf(headers, [outerSubject, subject]),
       content: {
         text: original ? original.body : text,
         from: original ? original.from : own ? null : sender,
-        subject: original ? original.subject : headerText(headers.subject ?? ''),
+        subject,
+        to: recipients(headers),
+        sent_at: sent && `${sent.date} ${sent.time}`, // 這個檔案寄出的時間；轉寄信是轉寄的時間，重複時留較早的（INT-02）
         forward_note: original?.note || null,
         forwarded_by: original || own ? sender : null,
         missing_original: own && !original, // 找不到客戶原文：之後進待指定歸戶

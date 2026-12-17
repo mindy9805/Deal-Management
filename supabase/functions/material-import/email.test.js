@@ -18,8 +18,8 @@ const parse = (b) => parseEmail(b, { ownDomain: OWN })
 
 test('base64 內文、編碼過的主旨與寄件人都解成中文，日期是台灣時間（INT-01）', () => {
   assert.deepEqual(parse(mail({ body: b64(BODY).replace(/(.{20})/g, '$1\r\n') })), {
-    ok: true, kind: 'email', date: '2026-10-12', time: '13:25',
-    content: { text: BODY, from: { name: '王測試', email: 'wang@client.example.test' }, subject: '測試需求', forward_note: null, forwarded_by: null, missing_original: false },
+    ok: true, kind: 'email', date: '2026-10-12', time: '13:25', noise: null,
+    content: { text: BODY, from: { name: '王測試', email: 'wang@client.example.test' }, subject: '測試需求', forward_note: null, forwarded_by: null, missing_original: false, to: ['sales@own.example.test'], sent_at: '2026-10-12 13:25' },
   })
 })
 
@@ -56,7 +56,7 @@ test('轉寄信：寄件人、日期、主旨、內文都用客戶原信，轉�
   assert.deepEqual([r.date, r.time], ['2026-10-01', '17:45'])
   assert.deepEqual(r.content, {
     text: '您好，這是客戶原文。', from: { name: '陳客戶', email: 'chen@client.example.test' }, subject: '原本的主旨',
-    forward_note: '請幫忙處理，謝謝。', forwarded_by: { name: '業務甲', email: `a@${OWN}` }, missing_original: false,
+    forward_note: '請幫忙處理，謝謝。', forwarded_by: { name: '業務甲', email: `a@${OWN}` }, missing_original: false, to: ['sales@own.example.test'], sent_at: '2026-10-02 09:12',
   })
 })
 
