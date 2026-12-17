@@ -14,7 +14,7 @@ import { pickValue } from './select.js'
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 // 一個欄位還沒有值時的樣子
-const blank = () => ({ value: null, raw: null, approx: false, off_option: false, needs_check: false, basis: null, base_date: null, sources: [], suspicious_source: false, note: '' })
+export const blank = () => ({ value: null, raw: null, approx: false, off_option: false, needs_check: false, basis: null, base_date: null, sources: [], suspicious_source: false, note: '' })
 
 // 把一句候選換算成程式用的候選；失敗回 { reject } 或 { unreadable }
 function convert(c, m, def, opts) {
