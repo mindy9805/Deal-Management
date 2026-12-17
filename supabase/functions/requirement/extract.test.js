@@ -193,3 +193,33 @@ test('沒有素材：不問 AI，直接是全部待補', async () => {
   assert.equal(r.requirement.verdict, 'incomplete')
   assert.equal(s.calls.length, 0)
 })
+
+// 真的 Gemini（AC-6）常把原句前後的「約、大概、左右」留在 excerpt、卻沒抄進 value_text：程式補回去，約值才不會漏（REQ-04、R-2）
+test('value_text 漏抄原句裡緊貼著的「約、大概、左右」→ 程式補回去；不緊貼的不補（REQ-04、CORE-03）', async () => {
+  const note2 = { id: 'n2', kind: 'note', file_name: 'note2', date: '2026-10-06', content: { text: '預算大概五萬元\n宅配約 30 束\n自取 20 束左右\n先估 30 束，另外約定下週再談' } }
+  const s = setup([say(
+    cand({ field_code: 'money', excerpt: '預算大概五萬元', value_text: '五萬元' }),
+    cand({ field_code: 'stems_b', excerpt: '宅配約 30 束', value_text: '30 束' }),
+    cand({ field_code: 'stems_a', excerpt: '自取 20 束左右', value_text: '20 束' }),
+    cand({ field_code: 'stems_total', excerpt: '先估 30 束，另外約定下週再談', value_text: '30 束' }),
+  )])
+  const r = await extractMaterial({ ai: s.ai, clientCode: 'T1', content: FICTION, material: note2 })
+  assert.deepEqual(r.candidates.map((c) => c.value_text), ['大概五萬元', '約 30 束', '20 束左右', '30 束'])
+})
+
+test('給 AI 的指示：逐欄對照、值要在原句裡、合計組與寄件人怎麼回（AC-6 調整，R-2）', () => {
+  const q = question(FICTION, mail).prompt
+  assert.match(q, /逐一對照|每一個欄位都檢查/)
+  assert.match(q, /excerpt 一定要包含 value_text/)
+  assert.match(q, /不屬於任何選項.*一定要回/)
+  assert.match(q, /寄件人/)
+  assert.match(q, /說話人/)
+  assert.match(q, /不分.*總量.*合計組代碼|合計組代碼.*不分/s)
+})
+
+test('「合約一年」的約是合約的約，不是約略：不補（REQ-04）', async () => {
+  const n = { id: 'n3', kind: 'note', file_name: 'note3', date: '2026-10-06', content: { text: '合約一年\n預約三天' } }
+  const s = setup([say(cand({ field_code: 'money', excerpt: '合約一年', value_text: '一年' }), cand({ field_code: 'money', excerpt: '預約三天', value_text: '三天' }))])
+  const r = await extractMaterial({ ai: s.ai, clientCode: 'T1', content: FICTION, material: n })
+  assert.deepEqual(r.candidates.map((c) => c.value_text), ['一年', '三天'])
+})
