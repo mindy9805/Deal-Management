@@ -1,0 +1,65 @@
+// 素材案件的試算檢查（CALC-05、AC-02、REQ-14；設計 AC-3、AC-6）。執行：node --test
+// 素材的公司、案件名稱與數字不進 repo（TECH-03）：這個檔只讀 _private/，名稱只在執行時從 _private/ 的 JSON 讀出來。
+// _private/ 只在組員電腦，沒有就跳過（CI 也跳過；CI 只還原產業設定檔，Q-067-2 選 C）。
+// 預期值在 _private/測試需求單/，不得修改；對不上就停下來列出中間值（CLAUDE.md）。
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readXlsx, toBook } from '../../../tests/helpers/read-xlsx.js'
+import { parseConfigBook } from '../config-import/config-book.js'
+import { runCalc } from './engine.js'
+
+const privateDir = fileURLToPath(new URL('../../../_private/', import.meta.url))
+const ac02Dir = join(privateDir, '測試需求單', 'AC-02')
+const configDir = join(privateDir, '設定檔')
+const skip = process.env.CI === 'true'
+  ? 'CI 不執行素材案件'
+  : !existsSync(ac02Dir) && '沒有 _private/測試需求單/AC-02/（只在組員電腦）'
+
+const cases = skip ? [] : readdirSync(ac02Dir).filter((n) => n.endsWith('.json')).sort().map((n) => JSON.parse(readFileSync(join(ac02Dir, n), 'utf8')))
+const configs = new Map()
+function loadConfig(file) {
+  if (!configs.has(file)) {
+    const parsed = parseConfigBook(toBook(readXlsx(join(configDir, file))))
+    assert.deepEqual(parsed.errors, [], `產業設定檔 ${file} 沒通過匯入檢查`)
+    configs.set(file, parsed.content)
+  }
+  return configs.get(file)
+}
+
+test('AC-02 測試需求單（CALC-05）', { skip }, async (t) => {
+  assert.equal(cases.length, 11, 'AC-02 必須包含 11 份測試需求單')
+  for (const c of cases) {
+    await t.test(`${c.id ?? ''} ${c.title ?? ''}`, () => {
+      const r = runCalc({ content: loadConfig(c.config_file), fieldValues: c.field_values })
+      assert.equal(r.ok, true, `試算失敗：${JSON.stringify(r.error)}`)
+      assert.equal(r.suggested_price, c.expected.suggested_price, '建議報價')
+      assert.equal(r.floor_price, c.expected.floor_price, '公司底價')
+      if (c.expected.price_with_tax !== undefined) assert.equal(r.price_with_tax, c.expected.price_with_tax, '含稅總價')
+    })
+  }
+})
+
+// 被公式引用的選項欄位填了選項外的值 → 算不出來；沒被引用的不擋（REQ-14；設計 AC-6）。
+// 用有 material_grade（被引用）與 site_type（沒被引用）兩個選項欄位的那份設定檔的第一件。
+test('選項外的值：被公式引用才擋（REQ-14、AC-6）', { skip }, () => {
+  const c = cases.find((x) => {
+    const codes = loadConfig(x.config_file).fields.map((f) => f.code)
+    return codes.includes('material_grade') && codes.includes('site_type')
+  })
+  assert.ok(c, '找不到有 material_grade 與 site_type 的測試需求單')
+  const content = loadConfig(c.config_file)
+
+  const graded = runCalc({ content, fieldValues: { ...c.field_values, material_grade: '特級' } })
+  assert.equal(graded.ok, false)
+  assert.match(graded.error.reason, /選項外，待業務歸類/)
+  assert.equal(graded.error.code, 'material_grade')
+  assert.equal('suggested_price' in graded, false)
+
+  const base = runCalc({ content, fieldValues: c.field_values })
+  const site = runCalc({ content, fieldValues: { ...c.field_values, site_type: '展示間' } })
+  assert.equal(site.ok, true, JSON.stringify(site.error))
+  assert.equal(site.suggested_price, base.suggested_price)
+})

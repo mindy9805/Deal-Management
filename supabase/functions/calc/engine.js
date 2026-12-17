@@ -1,0 +1,219 @@
+// 試算的核心：需求單＋產業設定檔 → 計價項目、成本、建議報價、底價、毛利率、含稅總價（CALC-01～CALC-03）。
+// 只照設定檔的欄位與公式算，不用產業名稱判斷（CORE-01）；公式只經過解析器與解譯器（CALC-04）。
+// 算不出來就整案不出任何算出來的金額，也不給部分結果（CALC-09）。
+// 純 JavaScript：後端函式 calc（Deno）與 node --test 共用；前端不算金額（CORE-03、TECH-02）。
+import { checkFormulaRows, collectRefs, parseFormula } from '../_shared/formula/parser.js'
+import { add, CalcError, cmp, div, fromInt, fromText, mul, round, sub, toDisplay, toFixed, toSafeInteger, toTruncated } from '../_shared/formula/decimal.js'
+import { dayNumber, evaluate, num, str } from '../_shared/formula/evaluate.js'
+
+// 試算參數裡一定要有的三個代碼（CALC-02、試算說明 §3：管理費率、目標毛利率、最低毛利率）
+export const REQUIRED_PARAMS = Object.freeze(['mgmt_rate', 'target_margin', 'min_margin'])
+// 含稅總價 ＝ 報價未稅 × 1.05（CALC-02、試算說明 §3）
+const TAX_FACTOR = fromText('1.05')
+const ONE = fromInt(1)
+const HUNDRED = fromInt(100)
+const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
+
+const isBlank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '')
+const splitOptions = (text) => String(text ?? '').split(/[／/]/).map((s) => s.trim()).filter(Boolean)
+
+// 失敗：只有原因與位置，沒有任何金額鍵（CALC-09、設計 INV-2）
+function failed({ reason, sheet = null, row = null, code = null, missing_fields = [], problems = [] }) {
+  return { ok: false, error: { reason, sheet, row, code, missing_fields, problems } }
+}
+
+// 需求單的值 → 解譯器的值（試算說明 §4；設計 R-5）。
+// 回傳 { value } 或 { problem: 'missing' | 'bad' | 'option', reason }
+function readField(field, raw) {
+  if (isBlank(raw)) return { problem: 'missing', reason: '需求單沒有填' }
+  switch (field.type) {
+    case '數字': {
+      const text = typeof raw === 'number' || typeof raw === 'string' ? String(raw).trim() : ''
+      if (NUMBER_TEXT.test(text)) return { value: num(fromText(text)) }
+      return { problem: 'bad', reason: '不是數字' }
+    }
+    case '是否':
+      // 是＝1、否＝0（§4）
+      if (raw === 1 || raw === 0 || raw === '1' || raw === '0') return { value: num(fromInt(Number(raw))) }
+      return { problem: 'bad', reason: '是否型要填 1（是）或 0（否）' }
+    case '日期':
+      if (dayNumber(raw) !== null) return { value: str(raw) }
+      return { problem: 'bad', reason: '日期要寫成 YYYY-MM-DD' }
+    case '選項': {
+      const options = splitOptions(field.options)
+      if (typeof raw !== 'string') return { problem: 'bad', reason: '選項要是文字' }
+      // 被公式引用的選項外的值算不出來（REQ-14「被公式引用」；推論，設計 R-5）
+      if (options.length && !options.includes(raw.trim())) return { problem: 'option', reason: `「${raw}」不在選項內（${options.join('／')}）：選項外，待業務歸類` }
+      return { value: str(raw.trim()) }
+    }
+    default:
+      // 文字型照原文
+      return { value: str(String(raw)) }
+  }
+}
+
+// content：產業設定檔（config-import 存的 industry_configs.content）
+// fieldValues：已確認需求單的值，以欄位代碼為鍵（requirement_versions.field_values）
+// manualItems：業務手動新增的計價項目 [{ key, name, amount（整數元）, author_person_id? }]（QUOTE-02）
+export function runCalc({ content, fieldValues = {}, manualItems = [] }) {
+  try {
+    return calculate(content ?? {}, fieldValues ?? {}, manualItems ?? [])
+  } catch (e) {
+    if (e instanceof CalcError) return failed({ reason: e.reason })
+    throw e
+  }
+}
+
+function calculate(content, fieldValues, manualItems) {
+  const fields = content.fields ?? []
+  const params = content.params ?? []
+  const derived = content.derived ?? []
+  const items = content.items ?? []
+  if (!items.length) return failed({ reason: '設定檔沒有計價項目', sheet: '計價項目' })
+
+  // 1. 公式本身：語法、引用的代碼都已定義、只能引用上面的列（CALC-04、CALC-09；試算說明 §2 由上而下）
+  const rows = [
+    ...derived.map((d) => ({ sheet: '衍生計算', row: d.row, code: d.code, name: d.name, formula: d.formula })),
+    ...items.map((it) => ({ sheet: '計價項目', row: it.row, code: it.code, name: it.name, category: it.category, formula: it.formula })),
+  ]
+  const known = [...fields, ...params].map((x) => x.code)
+  const formulaErrors = checkFormulaRows(rows, known)
+  if (formulaErrors.length) {
+    const first = formulaErrors[0]
+    return failed({ reason: first.reason, sheet: first.sheet, row: first.row, code: first.code ?? null, problems: formulaErrors })
+  }
+  for (const r of rows) r.ast = parseFormula(r.formula).ast
+
+  // 2. 事前檢查（設計 R-6）：公式引用到的欄位都有值、格式對；參數都是數字；三個必要參數都在。
+  //    連 if 沒走到的那一邊引用的欄位也要有值（假設：照 REQ-14「被公式引用」的寫法）。
+  const scope = new Map()
+  const problems = []
+  const missing = []
+  const referenced = new Set(rows.flatMap((r) => collectRefs(r.ast)))
+  const inputs = []
+  for (const f of fields) {
+    if (!referenced.has(f.code)) continue
+    const raw = Object.hasOwn(fieldValues, f.code) ? fieldValues[f.code] : undefined
+    const got = readField(f, raw)
+    if (got.problem) {
+      problems.push({ sheet: '需求欄位', row: f.row ?? null, code: f.code, name: f.name, reason: got.reason })
+      if (got.problem !== 'option') missing.push(f.code)
+      continue
+    }
+    scope.set(f.code, got.value)
+    inputs.push({ code: f.code, name: f.name, value: raw })
+  }
+  const paramValue = Object.create(null)
+  for (const p of params) {
+    const text = String(p.value ?? '').trim()
+    if (!NUMBER_TEXT.test(text)) {
+      problems.push({ sheet: '試算參數', row: p.row ?? null, code: p.code, name: p.name, reason: `試算參數「${p.code}」的數值「${p.value}」不是數字` })
+      continue
+    }
+    const rate = fromText(text)
+    // CALC-02：以 1 − 毛利率作除數，例如毛利率達 100% 就算不出可用的報價或底價。
+    if ((p.code === 'target_margin' || p.code === 'min_margin') && cmp(rate, ONE) >= 0) {
+      problems.push({ sheet: '試算參數', row: p.row ?? null, code: p.code, name: p.name, reason: `試算參數「${p.code}」必須小於 1，否則無法計算報價或底價` })
+      continue
+    }
+    paramValue[p.code] = rate
+    scope.set(p.code, num(rate))
+  }
+  for (const code of REQUIRED_PARAMS) {
+    if (!params.some((p) => p.code === code)) problems.push({ sheet: '試算參數', row: null, code, reason: `試算參數缺少「${code}」（CALC-02 需要）` })
+  }
+  if (problems.length) {
+    // 原因逐項寫出是哪個欄位或參數、哪裡不對，給 W06 直接顯示（CALC-09）
+    const reason = problems
+      .map((p) => (p.sheet === '需求欄位' ? `欄位「${p.name ?? p.code}」${p.reason}` : p.reason))
+      .join('；')
+    const first = problems[0]
+    return failed({ reason, sheet: first.sheet, row: first.row, code: first.code, missing_fields: missing, problems })
+  }
+  const lookup = (name) => scope.get(name)
+
+  // 3. 衍生計算由上而下，值不四捨五入（試算說明 §2；設計 R-1）
+  const derivedOut = []
+  for (const r of rows.filter((x) => x.sheet === '衍生計算')) {
+    const v = evalRow(r, lookup)
+    if (v.failed) return v.failed
+    scope.set(r.code, v.value)
+    derivedOut.push({ code: r.code, name: r.name, formula: r.formula, value: toDisplay(v.value.r) })
+  }
+
+  // 4. 計價項目由上而下，每項四捨五入到元；後面的項目引用的是四捨五入後的金額（試算說明 §2；設計 R-1）
+  const itemsOut = []
+  let cost = fromInt(0)
+  for (const r of rows.filter((x) => x.sheet === '計價項目')) {
+    const v = evalRow(r, lookup)
+    if (v.failed) return v.failed
+    const amount = fromInt(v.amount)
+    scope.set(r.code, num(amount))
+    cost = add(cost, amount)
+    itemsOut.push({ key: r.code, code: r.code, name: r.name, category: r.category, formula: r.formula, amount: v.amount, manual: false })
+  }
+
+  // 5. 手動項目：業務填的金額計入成本（QUOTE-02）。金額只來自業務輸入，AI 不填（CORE-03）
+  for (const m of manualItems) {
+    if (!Number.isSafeInteger(m?.amount) || m.amount < 0) {
+      return failed({ reason: `手動項目「${m?.name ?? ''}」的金額要是 0 以上的整數元` })
+    }
+    cost = add(cost, fromInt(m.amount))
+    itemsOut.push({ key: m.key, code: null, name: m.name, category: '手動項目', formula: null, amount: m.amount, manual: true, author_person_id: m.author_person_id ?? null })
+  }
+
+  // 6. 成本 → 管理費、建議報價、公司底價、含稅總價（各自四捨五入到元）、毛利率（不四捨五入）（CALC-02）
+  const mgmt = round(mul(cost, paramValue.mgmt_rate))
+  const cpm = add(cost, mgmt)
+  const suggested = round(div(cpm, sub(ONE, paramValue.target_margin)))
+  const floor = round(div(cpm, sub(ONE, paramValue.min_margin)))
+  if (cmp(suggested, fromInt(0)) <= 0) return failed({ reason: '建議報價是 0 以下，算不出毛利率', sheet: '試算參數' })
+  const priced = priceAt({ price: toSafeInteger(suggested), costPlusMgmt: toSafeInteger(cpm) })
+
+  return {
+    ok: true,
+    inputs,
+    params: Object.fromEntries(REQUIRED_PARAMS.map((c) => [c, toDisplay(paramValue[c], 20)])),
+    derived: derivedOut,
+    items: itemsOut,
+    cost: toSafeInteger(cost),
+    mgmt_fee: toSafeInteger(mgmt),
+    cost_plus_mgmt: toSafeInteger(cpm),
+    suggested_price: priced.price_net,
+    floor_price: toSafeInteger(floor),
+    price_with_tax: priced.gross,
+    tax: priced.tax,
+    margin: priced.margin,
+    margin_pct_1dp: priced.margin_pct_1dp,
+  }
+}
+
+// 算一列公式；結果要是數字（衍生計算與計價項目都是數值，§4）
+function evalRow(r, lookup) {
+  try {
+    const v = evaluate(r.ast, lookup)
+    if (v.kind !== 'num') return { failed: failed({ reason: '這一列算出來不是數字', sheet: r.sheet, row: r.row, code: r.code }) }
+    if (r.sheet === '計價項目') return { amount: toSafeInteger(round(v.r)) }
+    return { value: v }
+  } catch (e) {
+    if (e instanceof CalcError) return { failed: failed({ reason: e.reason, sheet: r.sheet, row: r.row, code: r.code }) }
+    throw e
+  }
+}
+
+// 某個報價（未稅、整數元）下的含稅、稅額與毛利率（CALC-02）。
+// 毛利率用分數精確算；margin 存檔用（截到 20 位小數），比門檻時要用整數重算，不用這個文字（APV-02）。
+export function priceAt({ price, costPlusMgmt }) {
+  if (!Number.isSafeInteger(price) || price <= 0) throw new CalcError('報價要是大於 0 的整數元')
+  if (!Number.isSafeInteger(costPlusMgmt)) throw new CalcError('成本＋管理費要是整數元')
+  const p = fromInt(price)
+  const gross = round(mul(p, TAX_FACTOR))
+  const margin = div(sub(p, fromInt(costPlusMgmt)), p)
+  return {
+    price_net: price,
+    gross: toSafeInteger(gross),
+    tax: toSafeInteger(sub(gross, p)),
+    margin: toTruncated(margin, 20),
+    margin_pct_1dp: toFixed(mul(margin, HUNDRED), 1),
+  }
+}
