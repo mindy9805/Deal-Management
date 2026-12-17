@@ -1,0 +1,73 @@
+# 每週資料庫匯出（TECH-03）
+# 免費方案沒有自動備份。每週匯出整個資料庫，加密後存成 Actions 下載檔（保存 90 天）。
+# 備份含素材的公司名、人名、信箱，而 repo 是公開的、下載檔任何登入 GitHub 的人都抓得到，
+# 所以一定要加密，只上傳 .gpg，log 只印檔名與大小。不含檔案儲存區（素材原檔、PDF）。
+#
+# 需要的密鑰（由 Mindy 輸入）：
+#   SUPABASE_DB_URL    Session pooler 連線字串（免費方案的直接連線只有 IPv6，GitHub 連不到）
+#   BACKUP_PASSPHRASE  備份加密密語；請 Mindy 另外抄起來，忘了就解不開
+#
+# 怎麼還原（不要直接蓋正式專案，還原到新的或本機的 Supabase）：
+#   1. GitHub → Actions → 每週資料庫匯出 → 點進一次執行 → 下方 Artifacts 下載 zip，解壓縮得到 db-backup-日期.tar.gz.gpg
+#   2. 解密：gpg -d db-backup-日期.tar.gz.gpg > backup.tar.gz   （會問密語）
+#      解開：tar -xzf backup.tar.gz   （得到 roles.sql、schema.sql、data.sql）
+#   3. 還原到目標資料庫：
+#      psql --single-transaction -v ON_ERROR_STOP=1 \
+#        -f roles.sql -f schema.sql -c 'SET session_replication_role = replica' -f data.sql \
+#        --dbname "目標連線字串"
+#      目標要是「全新、還沒套用過 migration」的 Supabase 專案；已經有資料表或素材儲存區（materials）的會衝突。
+#      匯出檔含 auth（登入帳號）與 storage 的資料列，還原用資料庫的 postgres 帳號。
+#   4. 檢查案件數、報價筆數和匯出前一樣。
+#   專案只是被暫停時，在 Supabase 後台按恢復就好，資料保留，不需要備份。
+name: 每週資料庫匯出
+
+on:
+  schedule:
+    - cron: '43 18 * * 0' # UTC 週日 18:43 = 台灣週一 02:43
+  workflow_dispatch: # 手動按鈕：Actions → 每週資料庫匯出 → Run workflow
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 安裝 Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: 匯出、打包、加密
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_DB_URL BACKUP_PASSPHRASE; do
+            if [ -z "${!name}" ]; then
+              echo "::error::找不到密鑰 $name，請 Mindy 先輸入"
+              exit 1
+            fi
+          done
+          stamp=$(date -u +%Y%m%d)
+          work=$(mktemp -d)
+          mkdir -p backup
+          supabase db dump --db-url "$SUPABASE_DB_URL" --role-only -f "$work/roles.sql"
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f "$work/schema.sql"
+          supabase db dump --db-url "$SUPABASE_DB_URL" --data-only --use-copy -f "$work/data.sql"
+          tar -czf "$work/backup.tar.gz" -C "$work" roles.sql schema.sql data.sql
+          # 密語走標準輸入，不放在指令列
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 -o "backup/db-backup-$stamp.tar.gz.gpg" "$work/backup.tar.gz"
+          rm -rf "$work"
+          ls -l backup # 只印檔名與大小
+
+      - name: 上傳加密備份（保存 90 天）
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup
+          path: backup/*.gpg
+          retention-days: 90
+          if-no-files-found: error
