@@ -1,5 +1,6 @@
 // W02 進件匣（負責：Mindy）。步驟 2 里程碑 2-a、2-b：上傳、處理進度、處理結果、待指定歸戶、已略過、處理失敗
 // （INT-01～INT-06、INT-08、INT-11、TECH-03）。可疑信、回信紀錄之後開放（SEC-01、EXT-01）。
+// 2-d：加上到 W03 案件清單的入口，新案在那裡由業務主管指派（FUP-02）。
 import { useState } from 'react'
 import Button from '../components/Button.jsx'
 import PageFrame from '../components/PageFrame.jsx'
@@ -10,6 +11,7 @@ import MaterialTable from '../features/intake/MaterialTable.jsx'
 import UploadPanel from '../features/intake/UploadPanel.jsx'
 import { batchProgress, caseCounts, isUnfinished, tabOf } from '../features/intake/view-core.js'
 import { Loading, Notice } from '../features/settings/ui.jsx'
+import { pathOf } from '../lib/roles.js'
 import { useSession } from '../lib/session.js'
 
 function Inbox({ client }) {
@@ -48,7 +50,11 @@ function Inbox({ client }) {
         </Notice>
       )}
       <Tabs items={items} onSelect={setTab} />
-      <p className="app-sm app-muted">{caseCounts(cases)}；新案由業務主管指派負責業務</p>
+      {/* 2-d：新案指派在 W03 做（FUP-02），這裡給一個到案件清單的入口 */}
+      <div className="app-row">
+        <p className="app-sm app-muted">{caseCounts(cases)}；新案由業務主管在案件清單指派負責業務</p>
+        <Button kind="text" to={pathOf('w03')}>到案件清單</Button>
+      </div>
       {tab === 'assign' && tabs.assign.rows.length > 0 && (
         <div className="app-row">
           <Button disabled={Boolean(busy)} onClick={resume}>重新比對</Button>
