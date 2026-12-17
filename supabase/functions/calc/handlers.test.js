@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import * as engine from './engine.js'
+import { handleCalc } from './handlers.js'
+import { createCalcData } from './data.js'
+
+const actor = { person: { id: 'owner' }, client: { code: 'T1' }, role: 'manager' }
+const content = {
+  fields: [{ code: 'qty', name: '數量', type: '數字' }, { code: 'funds', name: '預算', type: '數字', lead_key: '預算' }],
+  params: [{ code: 'mgmt_rate', value: '0.1' }, { code: 'target_margin', value: '0.3' }, { code: 'min_margin', value: '0.15' }],
+  items: [{ code: 'labor', name: '人力費', category: '人力', formula: 'qty * 100' }],
+}
+
+function fixture() {
+  const state = {
+    case: { id: 'case-1', owner_person_id: 'owner', client_code: 'T1' },
+    requirement: { id: 'req-1', status: 'confirmed', field_values: { qty: 10, funds: '1200', budget: 9999 } },
+    config: { id: 'cfg-1', content },
+    baseDate: '2026-10-14',
+    calc: null,
+    quote: null,
+  }
+  const writes = []
+  const db = {
+    whoami: async () => actor,
+    readCase: async () => state.case,
+    readState: async () => state,
+    saveRun: async (args) => {
+      writes.push(args)
+      state.calc = { ...args.p_calc, id: 'calc-' + writes.length }
+      if (args.p_quote) state.quote = { ...args.p_quote, id: 'quote-' + writes.length, status: 'draft' }
+      return { status: state.calc.status, calc_result_id: state.calc.id, stage_changed: false }
+    },
+    saveQuote: async (args) => {
+      writes.push(args)
+      state.quote = { ...args.p_quote, id: 'quote-' + writes.length, status: 'draft' }
+      return { quote_id: state.quote.id }
+    },
+  }
+  const send = (action, args = {}, token = 'user-token') => handleCalc(db, token, { action, case_no: 'CASE-1', ...args })
+  return { state, db, writes, send }
+}
+
+test('議價提示的四個邊界（CALC-06、CORE-04）', () => {
+  const hint = (budget) => engine.negotiationOf({ budget, floor: 100, suggested: 150 })
+  assert.deepEqual(hint('90'), { kind: 'below_floor', label: '預算低於底價', amount: 10 })
+  assert.deepEqual(hint(100), { kind: 'room', label: '可議價空間', amount: 0 })
+  assert.deepEqual(hint(150), { kind: 'enough', label: '預算充足', amount: null })
+  assert.deepEqual(hint(' '), { kind: 'none', label: '需求單沒有預算', amount: null })
+  assert.equal(hint(0).amount, 100)
+})
+
+test('改價以未稅整數元重算，底價相等不算低於底價（CALC-07、CORE-04）', () => {
+  const price = (value) => engine.priceAt({ price: value, costPlusMgmt: 880, floorPrice: 1000 })
+  assert.equal(price(999).margin_pct_2dp, '11.91')
+  assert.equal(price(999).below_floor, true)
+  assert.equal(price(1000).below_floor, false)
+  assert.equal(price(1000).gross, 1050)
+})
+
+test('只接受有身分的案件負責業務，未確認不留試算（PERM-02、REQ-11）', async () => {
+  const { state, writes, send } = fixture()
+  assert.equal((await send('run', {}, '')).status, 401)
+  state.case.owner_person_id = 'someone-else'
+  assert.equal((await send('run')).status, 403)
+  state.case.owner_person_id = 'owner'
+  state.requirement.status = 'pending'
+  assert.equal((await send('run')).status, 409)
+  assert.equal(writes.length, 0)
+})
+
+test('試算從設定檔找預算，低於底價仍可試算及有理由地改價（CALC-06、CALC-07、CORE-04）', async () => {
+  const { writes, send } = fixture()
+  assert.equal((await send('run')).body.status, 'ok')
+  const run = writes[0]
+  assert.equal(run.p_calc.summary.negotiation.amount, 94)
+  assert.equal(run.p_quote.price_net, 1571)
+  assert.equal(run.p_calc.base_date, '2026-10-14')
+  assert.equal((await send('reprice', { price: 1200, reason: ' ' })).status, 400)
+  assert.equal(writes.length, 1)
+  assert.equal((await send('reprice', { price: 1200, reason: ' 調整範圍 ' })).status, 200)
+  const quote = writes[1].p_quote
+  assert.equal(quote.below_floor_reason, '調整範圍')
+  assert.equal(quote.summary.prev_price_net, 1571)
+  assert.equal(quote.summary.margin_pct_2dp, '8.33')
+  assert.equal(quote.gross, 1260)
+  await send('reprice', { price: 1571 })
+  assert.equal(writes[2].p_quote.below_floor_reason, null)
+})
+
+test('手動項目計入成本、從失敗結果帶回，並限制填寫人刪除（QUOTE-02、CALC-09）', async () => {
+  const { state, writes, send } = fixture()
+  await send('run')
+  await send('add_item', { name: '加購', amount: 3000 })
+  const item = state.calc.inputs.manual_items[0]
+  assert.equal(item.author_person_id, 'owner')
+  assert.equal(state.calc.cost, 4000)
+  assert.equal(state.calc.suggested_price, 6286)
+  assert.equal(state.calc.floor_price, 5176)
+  assert.equal(state.calc.gross, 6600)
+
+  delete state.requirement.field_values.qty
+  assert.equal((await send('run')).body.status, 'failed')
+  assert.equal(writes.at(-1).p_quote, null)
+  assert.equal('cost' in state.calc, false)
+  assert.deepEqual(state.calc.inputs.manual_items, [item])
+  assert.equal((await send('reprice', { price: 4000 })).status, 409)
+
+  state.requirement.field_values.qty = 10
+  await send('run')
+  assert.equal(state.calc.cost, 4000)
+  state.calc.inputs.manual_items[0].author_person_id = 'previous-owner'
+  assert.equal((await send('remove_item', { item_key: item.key })).status, 403)
+  state.calc.inputs.manual_items[0].author_person_id = 'owner'
+  await send('remove_item', { item_key: item.key })
+  assert.equal(state.calc.cost, 1000)
+  assert.equal(state.quote.price_net, 1571)
+})
+
+test('匯入案件改價持續使用原始成本基礎，已寄出原價仍可當基礎（CALC-07、STG-05）', async () => {
+  const { state, send, writes } = fixture()
+  state.case.is_imported = true
+  state.requirement = null
+  state.quote = { id: 'import-1', is_imported: true, status: 'sent', price_net: 10000, margin: '0.29' }
+  assert.equal((await send('reprice', { price: 9500 })).status, 200)
+  assert.equal(writes[0].p_quote.summary.cost_plus_mgmt, 7100)
+  assert.equal(writes[0].p_quote.summary.floor_price, 8353)
+  assert.equal(writes[0].p_quote.summary.margin_pct_1dp, '25.3')
+  assert.equal(writes[0].p_quote.summary.base, 'imported')
+  assert.equal((await send('reprice', { price: 9000 })).status, 200)
+  assert.equal(writes[1].p_quote.summary.cost_plus_mgmt, 7100)
+  assert.equal(writes[1].p_quote.summary.prev_price_net, 9500)
+})
+
+test('設定版本優先取需求單，再取案件，最後按客戶設定名稱找生效版（CORE-01、NFR-01）', async () => {
+  const requested = []
+  const client = { code: 'T1', config_file: 'cfg.xlsx' }
+  const choice = { requirement: 'req-config', case: 'case-config' }
+  const fetcher = async (input, init) => {
+    const url = new URL(input)
+    const table = url.pathname.split('/').at(-1)
+    requested.push({ table, params: url.searchParams, auth: init.headers.Authorization, key: init.headers.apikey })
+    const result = {
+      requirement_versions: [{ id: 'req-1', industry_config_id: choice.requirement }],
+      clients: [client],
+      calc_results: [],
+      quotes: [],
+      system_settings: [{ base_date: '2026-10-14' }],
+      industry_configs: [{ id: url.searchParams.get('id') ?? 'active' }],
+      save_calc_run: { status: 'ok' },
+    }[table]
+    return Response.json(result)
+  }
+  const db = createCalcData({ url: 'https://example.test', anonKey: 'anon', serviceKey: 'sb_secret_test', fetcher })
+  const read = () => db.readState('session', { id: 'case-1', client_code: 'T1', industry_config_id: choice.case })
+  assert.equal((await read()).config.id, 'eq.req-config')
+  choice.requirement = null
+  assert.equal((await read()).config.id, 'eq.case-config')
+  choice.case = null
+  assert.equal((await read()).config.id, 'active')
+  const configReads = requested.filter((r) => r.table === 'industry_configs')
+  assert.equal(configReads.at(-1).params.get('config_name'), 'eq.cfg')
+  assert.equal(configReads.at(-1).params.get('status'), 'eq.active')
+  assert.ok(requested.every((r) => r.auth === 'Bearer session' && r.key === 'anon'))
+  await db.saveRun({})
+  assert.equal(requested.at(-1).auth, undefined)
+  assert.equal(requested.at(-1).key, 'sb_secret_test')
+})
