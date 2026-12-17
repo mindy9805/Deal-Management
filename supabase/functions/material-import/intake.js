@@ -1,10 +1,13 @@
-// 收檔與分批處理的規則（INT-01、INT-08、INT-11、TECH-03、NFR-01；設計 R-1、R-12）。
+// 收檔、分批處理與歸戶的流程（INT-01～INT-06、INT-08、INT-11、TECH-03、NFR-01；設計 R-1、R-4、R-12）。
 // 這裡不直接碰資料庫：讀寫都經過 store（真的在 data.js，測試用假的），所以規則可以單獨測。
 //
-// 一份素材的狀態：pending 已收 → parsed 已讀 → identified 已認人（這個里程碑做到這裡）；讀不進來是 failed。
+// 一份素材的狀態：pending 已收 → parsed 已讀 → identified 已認人 → done 已歸戶。
+// 讀不進來是 failed；電子報、自動回覆、重複轉寄是 skipped（INT-02）；對不上的留在 identified，標待指定歸戶（INT-04）。
 // 每做完一步就存一次。中斷後再跑，會從那一步接著做；AI 問過的有快取，不會重複問。
 import { PROMPT_VERSION, SCHEMA, TASK, cleanIdentity, emailOf, question } from './identify.js'
 import { parseEmail } from './email.js'
+import { planMatches } from './match.js'
+import { dedupeKey } from './noise.js'
 import { parseText } from './text.js'
 
 export const MAX_BYTES = 1024 * 1024 // 每份上限 1 MB
@@ -101,7 +104,11 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
         const bytes = await store.readFile(row.storage_path)
         const r = extension(row.file_name) === 'eml' ? parseEmail(bytes, { ownDomain: client.domain }) : parseText(bytes, { fileName: row.file_name, baseDate: client.baseDate })
         row = await store.update(row, r.ok
-          ? { status: 'parsed', kind: r.kind, material_date: r.date, material_time: r.time, content: r.content, attempts: 0 }
+          ? {
+              // 電子報、自動回覆到這裡為止，不問 AI（INT-02、INT-03）
+              ...(r.noise ? { status: 'skipped', skip_reason: r.noise } : { status: 'parsed' }),
+              kind: r.kind, material_date: r.date, material_time: r.time, content: r.content, dedupe_key: r.noise === 'newsletter' ? null : await dedupeKey(r), attempts: 0,
+            }
           : { status: 'failed', error: r.error }) // 讀不進來的列進處理失敗，其他照跑（INT-08）
         if (row?.status !== 'parsed') continue
         step = 'ai'
@@ -119,4 +126,17 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
     }
   }
   return { processed }
+}
+
+// 歸戶：全部讀完、認完才做，一次寫完；寫到一半失敗就全部不寫（設計 R-12）。
+// 每次都把還沒定案的一起重算，所以補好別名後再跑一次就會自動歸戶。
+export async function matchAll({ store, client, newId = () => crypto.randomUUID() }) {
+  for (let i = 0; i < 3; i++) {
+    const state = await store.loadForMatch()
+    const plan = planMatches({ ...state, client, newId })
+    if (!plan.materials.length && !plan.notes.length) return
+    // 讀完到寫入之間，如果業務剛好開了新案或指定了歸戶，資料庫會拒絕，重讀再比對
+    if (await store.saveMatch(plan, state.cases.length)) return
+  }
+  throw new Error('歸戶時一直有人同時在改案件')
 }

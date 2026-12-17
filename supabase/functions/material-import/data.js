@@ -38,6 +38,24 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
         // 狀態和讀出來時不一樣就不改，回 null：兩邊同時處理時後到的不會蓋掉先到的
         update: async (row, patch) => one(await rest(`materials?${mine}&id=eq.${row.id}&status=eq.${row.status}`, { method: 'PATCH', body: patch, prefer: 'return=representation' })),
         waiting: (limit) => rest(`materials?select=*&${mine}&status=in.(pending,parsed)&storage_path=not.is.null&order=created_at,id&limit=${limit}`),
+        // 歸戶要看的資料（INT-02～INT-05）：還沒定案的素材、還沒記到備註的自動回覆、案件、別名；
+        // 再加上已經定案、指紋相同的信，後來才上傳的才認得出是重複
+        async loadForMatch() {
+          const columns = 'id,kind,file_name,material_date,material_time,status,skip_reason,assign_status,content,identity,dedupe_key'
+          const [waiting, replies, cases, aliases] = await Promise.all([
+            rest(`materials?select=${columns}&${mine}&status=eq.identified`),
+            rest(`materials?select=${columns}&${mine}&status=eq.skipped&skip_reason=eq.auto_reply&case_id=is.null`),
+            rest(`cases?select=id,customer_name,contact_name,contact_email,status&${mine}`),
+            rest(`company_aliases?select=canonical_name,alias&${mine}`),
+          ])
+          const materials = [...waiting, ...replies]
+          const keys = [...new Set(materials.map((m) => m.dedupe_key).filter(Boolean))]
+          const ids = new Set(materials.map((m) => m.id))
+          const same = keys.length ? await rest(`materials?select=id,dedupe_key&${mine}&status=in.(done,skipped)&duplicate_of=is.null&dedupe_key=in.(${keys.join(',')})`) : []
+          return { materials, settled: same.filter((m) => !ids.has(m.id)), cases, aliases }
+        },
+        // 一個交易寫完；回 false 代表讀完之後案件或素材被別人改過，要重讀
+        saveMatch: (plan, seenCases) => rest('rpc/save_intake_matches', { method: 'POST', body: { p_client_code: code, p_seen_cases: seenCases, p_plan: plan } }),
         async putFile(path, bytes) {
           const res = await object(path, { method: 'POST', headers: { ...service, 'x-upsert': 'true', 'Content-Type': 'application/octet-stream' }, body: bytes })
           if (!res.ok) throw new Error(`儲存區 ${res.status}`)
@@ -62,10 +80,10 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
         hasBatch: async (id) => (await rest(`material_batches?select=id&${mine}&id=eq.${enc(id)}`)).length === 1,
         remaining: async () => (await rest(`materials?select=id&${mine}&status=in.(pending,parsed)&storage_path=not.is.null`)).length,
 
-        // 讀檔與認人要用的公司資料：網域、同事姓名、基準日（CORE-05，從設定資料表讀，不寫死）
+        // 讀檔、認人與歸戶要用的公司資料：網域、同事姓名（歸戶只看在職的，INT-06）、基準日（CORE-05，從設定資料表讀，不寫死）
         async profile() {
-          const [clients, people, settings] = await Promise.all([rest(`clients?select=code,name,domain&code=eq.${enc(code)}`), rest(`people?select=name&${mine}`), rest('system_settings?select=base_date&id=eq.1')])
-          return { ...clients[0], staff: people.map((p) => p.name), baseDate: settings[0].base_date }
+          const [clients, people, settings] = await Promise.all([rest(`clients?select=code,name,domain&code=eq.${enc(code)}`), rest(`people?select=name,active&${mine}`), rest('system_settings?select=base_date&id=eq.1')])
+          return { ...clients[0], staff: people.map((p) => p.name), activeStaff: people.filter((p) => p.active).map((p) => p.name), baseDate: settings[0].base_date }
         },
 
         // 同一家同時只有一個在處理：拿到回代號，有人在處理回 null

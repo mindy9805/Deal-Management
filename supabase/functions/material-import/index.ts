@@ -1,16 +1,17 @@
-// 後端函式 material-import：W02 上傳素材與分批處理（步驟 2 里程碑 2-a）
-// 規則：INT-01、INT-08、INT-11、TECH-03、PERM-02、PERM-03、NFR-01；設計 R-1、R-12
+// 後端函式 material-import：W02 上傳素材、分批處理、排除雜訊與歸戶（步驟 2 里程碑 2-a、2-b）
+// 規則：INT-01～INT-06、INT-08、INT-11、TECH-03、PERM-02、PERM-03、NFR-01；設計 R-1、R-12
 //
 // 呼叫方式（前端 supabase.functions.invoke）：POST，標頭 x-action：
 //   start ：內容 { total }，開一個批次，回 { batch_id }
 //   upload：內容是一個檔案本身，標頭 x-batch-id、x-file-name（encodeURIComponent），回 { result, … }
-//   run   ：內容 { batch_id?, retry_id? }，處理下一批，回 { processed, remaining, stop? }；前端一直呼叫到 remaining 是 0
+//   run   ：內容 { batch_id?, retry_id? }，處理下一批，回 { processed, remaining, stop? }；前端一直呼叫到 remaining 是 0。
+//           全部讀完、認完的那一次會歸戶；沒有新素材時呼叫就是「重新比對」
 // 標頭 x-client-code 是畫面上顯示的公司，只拿來核對：和目前身分不同就拒絕，避免切換身分時傳進別家（PERM-02）。
 // 公司一律取自身分，不採用前端傳的值。規則在 intake.js，讀寫資料在 data.js。
 import { createAi } from '../_shared/ai/index.js'
 import { geminiProvider } from '../_shared/ai/gemini.js'
 import { createDb } from './data.js'
-import { receiveFile, retryFile, runBatch } from './intake.js'
+import { matchAll, receiveFile, retryFile, runBatch } from './intake.js'
 
 const db = createDb({
   url: Deno.env.get('SUPABASE_URL') ?? '',
@@ -65,9 +66,12 @@ async function handle(req: Request) {
     if (!lease) return reply(200, { processed: 0, remaining: await mine.remaining(), stop: 'locked', wait_seconds: 5 })
     try {
       const ai = createAi({ cache: mine.cache, provider })
-      const result = await runBatch({ store: mine.store, ai, client: await mine.profile() })
+      const client = await mine.profile()
+      const result = await runBatch({ store: mine.store, ai, client })
       await mine.settleBatches(body.batch_id && (await mine.hasBatch(body.batch_id)) ? body.batch_id : null)
-      return reply(200, { ...result, remaining: await mine.remaining() })
+      const remaining = await mine.remaining()
+      if (!remaining) await matchAll({ store: mine.store, client }) // 歸戶與開新案（INT-04、INT-05）
+      return reply(200, { ...result, remaining })
     } finally {
       await mine.unlock(lease)
     }
