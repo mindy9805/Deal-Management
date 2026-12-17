@@ -20,6 +20,18 @@ const db = createDb({
 })
 const provider = geminiProvider({ apiKey: Deno.env.get('GEMINI_API_KEY') ?? '' }) // 只在 Supabase 密鑰（TECH-03）
 const READ_LIMIT = 20 * 1024 * 1024 // 超過 1 MB 會記成處理失敗；超過 20 MB 連讀都不讀
+
+// 邊讀邊算大小：沒有 content-length 的請求也不會整個讀進記憶體。超過回 null
+async function readLimited(req: Request) {
+  const parts: Uint8Array[] = []
+  let size = 0
+  for await (const part of req.body ?? []) {
+    size += part.length
+    if (size > READ_LIMIT) return null
+    parts.push(part)
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer())
+}
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const CORS = {
@@ -49,8 +61,8 @@ async function handle(req: Request) {
       // 下面一起處理
     }
     if (!fileName) return reply(400, { error: '檔名讀不了，請改用一般的檔名' })
-    if (Number(req.headers.get('content-length') ?? 0) > READ_LIMIT) return reply(413, { error: '檔案太大，每份上限 1 MB' })
-    const bytes = new Uint8Array(await req.arrayBuffer())
+    const bytes = await readLimited(req)
+    if (!bytes) return reply(413, { error: '檔案太大，每份上限 1 MB' })
     return reply(200, await receiveFile({ store: mine.store, client: { code }, personId: who.person.id, batchId, fileName, bytes, now: new Date().toISOString() }))
   }
 
@@ -70,8 +82,8 @@ async function handle(req: Request) {
       const result = await runBatch({ store: mine.store, ai, client })
       await mine.settleBatches(body.batch_id && (await mine.hasBatch(body.batch_id)) ? body.batch_id : null)
       const remaining = await mine.remaining()
-      if (!remaining) await matchAll({ store: mine.store, client }) // 歸戶與開新案（INT-04、INT-05）
-      return reply(200, { ...result, remaining })
+      const matched = remaining ? {} : await matchAll({ store: mine.store, client }) // 歸戶與開新案（INT-04、INT-05）
+      return reply(200, { ...result, ...matched, remaining })
     } finally {
       await mine.unlock(lease)
     }

@@ -8,6 +8,9 @@ insert into public.clients (code, name, short_name, industry, config_file, domai
   ('T2', '虛構二號公司', '二號', '示範產業二', '示範設定二', 't2.example.test'),
   ('T3', '虛構三號公司', '三號', '示範產業三', '示範設定三', 't3.example.test');
 
+-- 虛構公司沒有追蹤表，不用等既有案件匯入（INT-05）
+update public.clients set has_legacy_cases = false;
+
 insert into public.people (client_code, name, title, system_role, email) values
   ('T1', '業務一號',   '業務專員', 'sales',   't1-sales@example.test'),
   ('T1', '主管一號',   '業務主管', 'manager', 't1-manager@example.test'),

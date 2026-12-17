@@ -11,6 +11,19 @@ alter table public.materials
 create index materials_dedupe on public.materials (client_code, dedupe_key) where dedupe_key is not null;
 comment on column public.materials.skip_reason is 'newsletter 電子報、auto_reply 自動回覆、duplicate 重複轉寄（INT-02）、not_ours 業務標記不是本公司的素材';
 
+-- 這家有沒有「既有案件」要先匯入（INT-05、STG-05）。有的話，匯入之前不開新案：
+-- 先開會搶走追蹤表的編號，之後匯入遇到相同編號會略過，那筆既有案件就不見了。
+-- 預設有；沒有追蹤表的公司改成 false（由部署負責人在資料庫設定）
+alter table public.clients add column has_legacy_cases boolean not null default true;
+comment on column public.clients.has_legacy_cases is '有既有案件要先匯入才能歸戶（INT-05、STG-05）';
+
+-- 窗口姓名去掉稱呼：「陳小姐」→ 陳。和 match.js 的 TITLE 相同
+create function app.bare_name(p_name text) returns text
+language sql immutable set search_path = ''
+as $$
+  select regexp_replace(regexp_replace(normalize(p_name, NFKC), '\s', '', 'g'), '(先生|小姐|女士|太太|老師|經理|主任|老闆|店長|總監|助理)$', '')
+$$;
+
 -- 開一件新案並給編號：公司代碼-年月-三碼流水，接在同月最大號之後（R-8、R-9）。
 -- 呼叫前要先鎖住該家的 clients 那一列，兩邊同時開案才不會重號
 create function app.open_case(
@@ -23,6 +36,13 @@ declare
   v_no     text;
   v_today  date := (select s.base_date from public.system_settings s where s.id = 1);  -- 建立日用基準日（CORE-05）
 begin
+  if exists (select 1 from public.clients k where k.code = p_client_code and k.has_legacy_cases)
+     and not exists (select 1 from public.cases c where c.client_code = p_client_code and c.is_imported) then
+    raise exception using errcode = '55000', message = '這家公司的既有案件還沒匯入，先匯入才能開新案';
+  end if;
+  if p_first_date is null then
+    raise exception using errcode = '22023', message = '素材沒有日期，不能開新案';
+  end if;
   select v_prefix || lpad((coalesce(max(substr(c.case_no, length(v_prefix) + 1)::int), 0) + 1)::text, 3, '0') into v_no
   from public.cases c
   where c.client_code = p_client_code and c.case_no ~ ('^' || v_prefix || '[0-9]{1,6}$');
@@ -56,6 +76,14 @@ begin
     left join public.materials m on m.id = want.id and m.client_code = p_client_code and m.case_id is null
       and ((m.status = 'identified' and coalesce(m.assign_status, 'pending') = 'pending') or (m.status = 'skipped' and m.skip_reason = 'auto_reply'))
     where m.id is null
+  ) then
+    return false;
+  end if;
+  -- 比對之後案件剛好結案：也要重讀（INT-09）
+  if exists (
+    select 1 from jsonb_array_elements((p_plan -> 'materials') || (p_plan -> 'notes')) x
+    join public.cases c on c.id = (x ->> 'case_id')::uuid
+    where c.client_code = p_client_code and c.status in ('已成交', '未成交結案')
   ) then
     return false;
   end if;
@@ -118,13 +146,20 @@ begin
     if v_case_id is null then
       raise exception using errcode = '22023', message = '找不到這個進行中的案件，請重新選';
     end if;
-    -- 案件還沒有信箱、窗口同姓時補上；已經有的不覆蓋（R-8、SEC-03）
+    -- 案件還沒有信箱，而且是同一個人才補：姓名相同，或其中一邊只寫了姓和稱呼。已經有的不覆蓋（R-8、FUP-02、SEC-03）。
+    -- 素材的信箱由程式讀（來信是寄件人，錄音與筆記是內文唯一的外部信箱），不是 AI 給的。步驟 8 有可疑信之後，可疑信不能補（SEC-01）
     update public.cases c set contact_email = v_m.identity ->> 'email'
     where c.id = v_case_id and c.contact_email is null and c.contact_name ~ '^[一-鿿]'
-      and left(c.contact_name, 1) = left(coalesce(v_m.identity ->> 'contact', v_m.content -> 'from' ->> 'name'), 1);
+      and exists (
+        select 1 from (select app.bare_name(c.contact_name) as a, app.bare_name(coalesce(v_m.identity ->> 'contact', v_m.content -> 'from' ->> 'name')) as b) n
+        where n.a <> '' and (n.a = n.b or (left(n.a, 1) = left(n.b, 1) and 1 in (length(n.a), length(n.b))))
+      );
   elsif p_choice = 'new' then
     if coalesce(v_name, '') = '' or coalesce(btrim(p_contact_name), '') = '' then
       raise exception using errcode = '22023', message = '開新案要填客戶公司和窗口姓名';
+    end if;
+    if length(v_name) > 100 or length(p_contact_name) > 50 or v_name || p_contact_name ~ '[[:cntrl:]]' then  -- 會放進信件主旨
+      raise exception using errcode = '22023', message = '公司最多 100 字、窗口最多 50 字，不能有換行';
     end if;
     v_name := coalesce((select a.canonical_name from public.company_aliases a where a.client_code = v_client and a.alias = v_name), v_name);
     v_case_id := gen_random_uuid();
@@ -145,7 +180,7 @@ begin
 end $$;
 
 -- 新函式預設任何人都能執行，全部收回，再逐一開放（PERM-02）
-revoke all on function app.open_case(text, uuid, text, text, text, date, text) from public, anon, authenticated;
+revoke all on function app.bare_name(text), app.open_case(text, uuid, text, text, text, date, text) from public, anon, authenticated;
 revoke all on function public.save_intake_matches(text, int, jsonb), public.resolve_material(uuid, text, uuid, text, text) from public, anon, authenticated;
 grant execute on function public.save_intake_matches(text, int, jsonb) to service_role;
 grant execute on function public.resolve_material(uuid, text, uuid, text, text) to authenticated;

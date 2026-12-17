@@ -130,13 +130,15 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
 
 // 歸戶：全部讀完、認完才做，一次寫完；寫到一半失敗就全部不寫（設計 R-12）。
 // 每次都把還沒定案的一起重算，所以補好別名後再跑一次就會自動歸戶。
+// 既有案件還沒匯入就先不歸戶，素材留著；匯入後再跑一次就會接著做（INT-05、STG-05）
 export async function matchAll({ store, client, newId = () => crypto.randomUUID() }) {
   for (let i = 0; i < 3; i++) {
     const state = await store.loadForMatch()
     const plan = planMatches({ ...state, client, newId })
-    if (!plan.materials.length && !plan.notes.length) return
+    if (!plan.materials.length && !plan.notes.length) return {}
+    if (client.awaitingLegacy) return { stop: 'legacy', message: '素材都讀好了，但這家公司的既有案件還沒匯入，先不歸戶' }
     // 讀完到寫入之間，如果業務剛好開了新案或指定了歸戶，資料庫會拒絕，重讀再比對
-    if (await store.saveMatch(plan, state.cases.length)) return
+    if (await store.saveMatch(plan, state.cases.length)) return {}
   }
   throw new Error('歸戶時一直有人同時在改案件')
 }
