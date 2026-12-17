@@ -119,6 +119,17 @@ test('比例可以在另一句候選上，總量那句看不看得懂都不影�
   assert.deepEqual([r.fields.stems_a.value, r.fields.stems_b.value], [60, 40])
 })
 
+test('來信講總量但沒有比例（shares 是空的）、錄音有比例：比例取錄音的，不被排名較前的空比例蓋掉（R-6）', () => {
+  const mail1 = mat('e1', 'email', '2026-10-12', [
+    ...base().candidates.filter((c) => !['ship', 'stems_b'].includes(c.field_code)),
+    choice('ship', '兩者'),
+    cand('stems_total', '100 束', { shares: [] }),
+  ])
+  const rec = mat('r1', 'recording', '2026-10-08', [cand('stems_total', '八十束', { shares: [{ field_code: 'stems_a', text: '六成' }, { field_code: 'stems_b', text: '四成' }] })])
+  const r = run([mail1, rec])
+  assert.deepEqual([r.fields.stems_a.value, r.fields.stems_b.value], [60, 40])
+})
+
 test('AC-4：比例加起來不是 100% 就當沒講清楚（R-6）', () => {
   const m = mat('m1', 'recording', '2026-10-05', [
     ...base().candidates.filter((c) => !['ship', 'stems_b'].includes(c.field_code)),

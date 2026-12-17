@@ -118,7 +118,7 @@ export function buildRequirement({ content, materials = [], aliases = [], newYea
       if (!def) return rejected.push({ ...where, reason: '欄位代碼不在設定檔' })
       if (c.same_as) return sameAs.push({ m, c, i, def })
       // 合計組的比例原句：不管總量那句看不看得懂、有沒有數字，比例都先收起來（R-6）
-      if (groupByCode.has(c.field_code) && Array.isArray(c.shares)) {
+      if (groupByCode.has(c.field_code) && Array.isArray(c.shares) && c.shares.length > 0) {
         const source = { material_id: m.id, file_name: m.file_name, date: m.date, kind: m.kind, excerpt: c.excerpt }
         shareList.set(c.field_code, [...(shareList.get(c.field_code) || []), { field_code: c.field_code, value: 0, raw: '', approx: false, off_option: false, speaker: c.speaker === 'staff' ? 'staff' : 'customer', is_guess: c.is_guess === true, order: i, source, shares: c.shares }])
       }
