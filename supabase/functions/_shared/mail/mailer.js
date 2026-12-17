@@ -81,7 +81,7 @@ export function createMailer({ store, gmail, cronSecret, build = buildMessage })
 
     const box = data.settings.test_mailbox
     const { raw } = build(mail, original, box, mail.kind === 'quote' ? { fileName: `${data.ref.quote_no}.pdf`, bytes: data.attachment.bytes } : null)
-    if (!onlyTo(raw, box)) return reject([{ code: 'recipient_blocked', message: '最後檢查發現收件人不是測試信箱，所以沒有寄，請找 Mindy（DEMO-01）' }])
+    if (!onlyTo(raw, box)) return reject([{ code: 'recipient_blocked', message: '最後檢查發現收件人不是測試信箱，所以沒有寄，請聯絡系統管理員' }])
 
     // 先記「寄送中」再寄：連按兩次或排程重跑，資料庫只讓一個過（INV-5）
     const actual = recipientsOf(raw)
@@ -98,7 +98,7 @@ export function createMailer({ store, gmail, cronSecret, build = buildMessage })
     try {
       sent = await gmail.send(raw)
     } catch (e) {
-      const error = e.code ? e : { code: 'send_unknown', message: '程式中斷，不確定信有沒有寄出。先不要再寄，請 Mindy 查寄件備份', unknown: true }
+      const error = e.code ? e : { code: 'send_unknown', message: '程式中斷，不確定信有沒有寄出。先不要再寄，請系統管理員查寄件備份', unknown: true }
       // 不確定的維持「寄送中」，不能當成失敗（PAIN-07）
       const patch = { error_code: error.code, error: error.message, ...(error.unknown ? {} : { status: 'failed', sent_on: null }) }
       await save(row.id, patch)

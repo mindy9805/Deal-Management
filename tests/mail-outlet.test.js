@@ -73,3 +73,28 @@ test('故意繞過的寫法都抓得到（AC-12）', () => {
   const good = "import { sendMail } from '../_shared/mail/index.js'\nconst r = await rest('mail_logs?select=status', { token })\nawait sendMail({})"
   assert.deepEqual(findBypass([{ path: fn, text: good }]), [], '正常的用法不會被擋')
 })
+
+// 畫面上會顯示的訊息：業務看不懂規則編號，也不該被叫去找某個人（A-062 Q-062-2）。編號寫在程式註解與紀錄裡
+export function findBadMessages(files) {
+  const found = []
+  for (const { path, text } of files) {
+    text.split('\n').forEach((line, i) => {
+      const code = line.split(/\s\/\/\s/)[0] // 行尾的註解不算
+      if (!/message|add\(|MailError\(/.test(code)) return
+      if (/[（(][A-Z]+-\d+/.test(code) || /Mindy/.test(code)) found.push(`${path}:${i + 1}`)
+    })
+  }
+  return found
+}
+
+test('寄信出口回給畫面的訊息沒有規則編號，也沒有「Mindy」', () => {
+  const files = ['checks.js', 'mailer.js', 'gmail.js', 'message.js', 'data.js'].map((f) => ({ path: OUTLET + f, text: readFileSync(root + OUTLET + f, 'utf8') }))
+  assert.deepEqual(findBadMessages(files), [])
+})
+
+test('訊息檢查抓得到規則編號和人名', () => {
+  const bad = (text) => findBadMessages([{ path: 'x.js', text }]).length
+  assert.equal(bad("add('a', '不能寄（SEC-04）')"), 1)
+  assert.equal(bad("add('a', '請找 Mindy')"), 1)
+  assert.equal(bad("add('a', '請聯絡系統管理員') // 規則 SEC-04（INV-6）"), 0)
+})
