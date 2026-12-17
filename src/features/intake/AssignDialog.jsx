@@ -88,8 +88,8 @@ export default function AssignDialog({ material, cases, onAssign, onClose }) {
           {option('new', '開新案')}
           {form.choice === 'new' && (
             <>
-              <Field id="assign-company" label="客戶公司（必填）"><input id="assign-company" className="cd-input" value={form.company} onChange={(e) => set({ company: e.target.value })} /></Field>
-              <Field id="assign-contact" label="窗口姓名（必填）"><input id="assign-contact" className="cd-input" value={form.contact} onChange={(e) => set({ contact: e.target.value })} /></Field>
+              <Field id="assign-company" label="客戶公司（必填）"><input id="assign-company" className="cd-input" maxLength={100} value={form.company} onChange={(e) => set({ company: e.target.value })} /></Field>
+              <Field id="assign-contact" label="窗口姓名（必填）"><input id="assign-contact" className="cd-input" maxLength={50} value={form.contact} onChange={(e) => set({ contact: e.target.value })} /></Field>
             </>
           )}
           {option('not_ours', '不是本公司的素材', '列進「已略過」，不建案')}

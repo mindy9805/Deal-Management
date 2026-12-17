@@ -49,6 +49,7 @@ test('接下來做什麼：做完就停、沒做完就繼續、太忙就等、�
   assert.deepEqual(nextStep({ processed: 1, remaining: 3, stop: 'busy', wait_seconds: 20 }, 3), { wait: 20, idle: 4 }, '只重讀同一份不算有進度')
   assert.match(nextStep({ processed: 0, remaining: 3, stop: 'busy', wait_seconds: 20 }, 5).message, /額度/)
   assert.equal(nextStep({ processed: 1, remaining: 3, stop: 'config', message: 'AI 金鑰還沒設定' }, 0).message, 'AI 金鑰還沒設定，已經上傳的不會不見，設定好後按「繼續處理」')
+  assert.equal(nextStep({ processed: 1, remaining: 0, stop: 'legacy', message: '既有案件還沒匯入' }, 0).message, '既有案件還沒匯入。已經上傳的不會不見，匯入後按「繼續處理」', '都讀完了也要說明為什麼沒有歸戶')
 })
 
 test('狀態與頁籤：已歸戶、待指定、已略過、處理失敗分開（INT-02、INT-04、INT-08）', () => {

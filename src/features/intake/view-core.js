@@ -93,6 +93,7 @@ const MAX_IDLE = 6 // 連續幾次沒有進度就停下來告訴使用者，不�
 // 後端做完一批之後：{ done } 結束、{ wait, idle } 等幾秒再繼續、{ message } 停下來說明
 export function nextStep(result, idle) {
   const keep = '已經上傳的不會不見'
+  if (result.stop === 'legacy') return { message: `${result.message}。${keep}，匯入後按「繼續處理」` } // INT-05、STG-05
   if (result.stop === 'config') return { message: `${result.message}，${keep}，設定好後按「繼續處理」` }
   if (!result.remaining) return { done: true }
   if (!result.stop && result.processed) return { wait: 0, idle: 0 }
