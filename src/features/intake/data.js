@@ -1,11 +1,12 @@
-// W02 的資料：讀素材、呼叫後端函式 material-import（INT-11、TECH-03）。
+// W02 的資料：讀素材與案件、呼叫後端函式 material-import、指定歸戶（INT-04、INT-11、TECH-03）。
 // 前端只能讀自己公司的素材（列級權限，PERM-02）；寫入都由後端做。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase.js'
-import { useRows } from '../settings/data.js'
+import { readableError, useRows } from '../settings/data.js'
 import { isUnfinished, nextStep, uploadSummary } from './view-core.js'
 
-const COLUMNS = 'id,batch_id,file_name,storage_path,kind,material_date,material_time,status,error,identity,uploaded_at,author:content->>author,forwarded_by:content->forwarded_by,missing_original:content->missing_original'
+const COLUMNS = 'id,batch_id,file_name,storage_path,kind,material_date,material_time,status,error,identity,uploaded_at,author:content->>author,forwarded_by:content->forwarded_by,missing_original:content->missing_original,skip_reason,duplicate_of,case_id,assign_status,assign_reason,assigned_by:people!materials_assigned_by_person_id_fkey(name)'
+const CASES = 'id,case_no,customer_name,contact_name,status,is_imported,owner_person_id'
 
 async function call(clientCode, action, body, headers = {}) {
   const { data, error } = await supabase.functions.invoke('material-import', { body, headers: { 'x-action': action, 'x-client-code': clientCode, ...headers } })
@@ -20,7 +21,13 @@ const sleep = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds 
 // 換公司時頁面會整個重來（W02InboxPage 的 key），所以 clientCode 在這裡不會變
 export function useIntake(clientCode) {
   const list = useRows(() => supabase.from('materials').select(COLUMNS).eq('client_code', clientCode).order('uploaded_at', { ascending: false }).order('file_name'), clientCode)
-  const { rows, reload } = list
+  const cases = useRows(() => supabase.from('cases').select(CASES).eq('client_code', clientCode).order('case_no'), clientCode)
+  const { rows, reload: reloadList } = list
+  const { reload: reloadCases } = cases
+  const reload = useCallback(() => {
+    reloadList()
+    reloadCases()
+  }, [reloadList, reloadCases])
   const [busy, setBusy] = useState(null) // 正在做什麼（文字）；null＝沒有在做
   const [problem, setProblem] = useState(null)
   const [summary, setSummary] = useState(null)
@@ -101,5 +108,13 @@ export function useIntake(clientCode) {
     if (rows.some(isUnfinished)) resume()
   }, [rows, resume])
 
-  return { ...list, busy, problem, summary, upload, resume, retry }
+  // 業務指定歸戶（INT-04、FLOW-01）：資料庫檢查身分並留紀錄；之後重新比對一次，其他素材可能就對得上了
+  const assign = async (id, args) => {
+    const { error } = await supabase.rpc('resolve_material', { p_material_id: id, ...args })
+    if (error) throw new Error(readableError(error))
+    reload()
+    resume()
+  }
+
+  return { rows, cases: cases.rows, error: list.error ?? cases.error, loading: list.loading || cases.loading, assign, busy, problem, summary, upload, resume, retry }
 }

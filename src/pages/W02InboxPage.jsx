@@ -1,29 +1,39 @@
-// W02 進件匣（負責：Mindy）。步驟 2 里程碑 2-a：上傳、處理進度、處理結果、處理失敗（INT-01、INT-08、INT-11、TECH-03）。
-// 待指定歸戶、已略過、可疑信、回信紀錄在之後的里程碑開放。
+// W02 進件匣（負責：Mindy）。步驟 2 里程碑 2-a、2-b：上傳、處理進度、處理結果、待指定歸戶、已略過、處理失敗
+// （INT-01～INT-06、INT-08、INT-11、TECH-03）。可疑信、回信紀錄之後開放（SEC-01、EXT-01）。
 import { useState } from 'react'
+import Button from '../components/Button.jsx'
 import PageFrame from '../components/PageFrame.jsx'
 import Tabs from '../components/Tabs.jsx'
+import AssignDialog from '../features/intake/AssignDialog.jsx'
 import { useIntake } from '../features/intake/data.js'
 import MaterialTable from '../features/intake/MaterialTable.jsx'
 import UploadPanel from '../features/intake/UploadPanel.jsx'
-import { batchProgress, isUnfinished } from '../features/intake/view-core.js'
+import { batchProgress, caseCounts, isUnfinished, tabOf } from '../features/intake/view-core.js'
 import { Loading, Notice } from '../features/settings/ui.jsx'
 import { useSession } from '../lib/session.js'
 
 function Inbox({ client }) {
-  const { rows, error, loading, busy, problem, summary, upload, resume, retry } = useIntake(client.code)
+  const { rows, cases, error, loading, assign, busy, problem, summary, upload, resume, retry } = useIntake(client.code)
   const [tab, setTab] = useState('result')
+  const [assigning, setAssigning] = useState(null) // 正在指定歸戶的那一份
   if (loading) return <Loading />
   if (error) return <Notice kind="danger" label="讀取失敗">{error}</Notice>
 
-  const failed = rows.filter((m) => m.status === 'failed')
-  const results = rows.filter((m) => m.status !== 'failed')
+  const of = (key) => rows.filter((m) => tabOf(m) === key)
+  const tabs = {
+    result: { caption: '處理結果', rows: rows.filter((m) => m.status !== 'failed'), empty: '還沒有素材，先從上面上傳' },
+    assign: { caption: '待指定歸戶', rows: of('assign'), empty: '沒有等你指定的素材' },
+    skipped: { caption: '已略過', rows: of('skipped'), empty: '沒有略過的素材' },
+    failed: { caption: '處理失敗', rows: of('failed'), empty: '沒有處理失敗的素材' },
+  }
+  const count = (key) => ({ key, label: `${tabs[key].caption}（${tabs[key].rows.length}）` })
+  const target = rows.find((m) => m.id === assigning)
   const items = [
-    { key: 'result', label: `處理結果（${results.length}）` },
-    { key: 'assign', label: '待指定歸戶', disabled: true },
+    count('result'),
+    count('assign'),
     { key: 'suspicious', label: '可疑信', disabled: true },
-    { key: 'skipped', label: '已略過', disabled: true },
-    { key: 'failed', label: `處理失敗（${failed.length}）` },
+    count('skipped'),
+    count('failed'),
     { key: 'replies', label: '回信紀錄', disabled: true },
   ].map((t) => ({ ...t, selected: t.key === tab }))
 
@@ -38,9 +48,15 @@ function Inbox({ client }) {
         </Notice>
       )}
       <Tabs items={items} onSelect={setTab} />
-      {tab === 'failed'
-        ? <MaterialTable caption="處理失敗" rows={failed} empty="沒有處理失敗的素材" busy={busy} onRetry={retry} />
-        : <MaterialTable caption="處理結果" rows={results} empty="還沒有素材，先從上面上傳" busy={busy} onRetry={retry} />}
+      <p className="app-sm app-muted">{caseCounts(cases)}；新案由業務主管指派負責業務</p>
+      {tab === 'assign' && tabs.assign.rows.length > 0 && (
+        <div className="app-row">
+          <Button disabled={Boolean(busy)} onClick={resume}>重新比對</Button>
+          <span className="app-sm app-muted">同一家客戶的不同寫法，先請業務主管在「設定」的「公司別名」補上，再按重新比對</span>
+        </div>
+      )}
+      <MaterialTable {...tabs[tab]} all={rows} cases={cases} busy={busy} onRetry={retry} onAssign={setAssigning} />
+      {target && <AssignDialog key={target.id} material={target} cases={cases} onAssign={assign} onClose={() => setAssigning(null)} />}
     </div>
   )
 }

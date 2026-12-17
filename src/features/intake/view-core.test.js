@@ -1,10 +1,10 @@
-// W02 顯示規則的測試（步驟 2 里程碑 2-a）。執行：node --test
-// 規則：INT-01、INT-08、INT-11、TECH-03。只用虛構資料。
+// W02 顯示規則的測試（步驟 2 里程碑 2-a、2-b）。執行：node --test
+// 規則：INT-01～INT-06、INT-08、INT-11、TECH-03。只用虛構資料。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { batchProgress, dateText, describe, isUnfinished, nextStep, uploadSummary } from './view-core.js'
+import { assignRequest, batchProgress, caseCounts, caseText, dateText, describe, isUnfinished, nextStep, statusOf, tabOf, uploadSummary } from './view-core.js'
 
-const row = (o) => ({ id: 'm1', file_name: 'a.txt', status: 'identified', storage_path: 'x', kind: 'note', material_date: '2026-10-07', material_time: null, error: null, identity: { companies: ['範例食品'], contact: '陳客戶', email: null }, author: '某甲', ...o })
+const row = (o) => ({ id: 'm1', file_name: 'a.txt', status: 'done', assign_status: 'auto', storage_path: 'x', kind: 'note', material_date: '2026-10-07', material_time: null, error: null, identity: { companies: ['範例食品'], contact: '陳客戶', email: null }, author: '某甲', ...o })
 
 test('轉寄信的日期標明是客戶原信的日期（INT-01）', () => {
   assert.equal(dateText(row({ kind: 'email', material_date: '2026-10-01', material_time: '17:45:00', forwarded_by: { name: '業務甲' } })), '原信 10/1 17:45')
@@ -49,4 +49,51 @@ test('接下來做什麼：做完就停、沒做完就繼續、太忙就等、�
   assert.deepEqual(nextStep({ processed: 1, remaining: 3, stop: 'busy', wait_seconds: 20 }, 3), { wait: 20, idle: 4 }, '只重讀同一份不算有進度')
   assert.match(nextStep({ processed: 0, remaining: 3, stop: 'busy', wait_seconds: 20 }, 5).message, /額度/)
   assert.equal(nextStep({ processed: 1, remaining: 3, stop: 'config', message: 'AI 金鑰還沒設定' }, 0).message, 'AI 金鑰還沒設定，已經上傳的不會不見，設定好後按「繼續處理」')
+})
+
+test('狀態與頁籤：已歸戶、待指定、已略過、處理失敗分開（INT-02、INT-04、INT-08）', () => {
+  const pending = row({ status: 'identified', assign_status: 'pending' })
+  assert.deepEqual([statusOf(row()).text, tabOf(row())], ['已歸戶', 'result'])
+  assert.deepEqual([statusOf(pending).text, tabOf(pending)], ['待指定歸戶', 'assign'])
+  assert.deepEqual([statusOf(row({ status: 'skipped' })).text, tabOf(row({ status: 'skipped' }))], ['已略過', 'skipped'])
+  assert.deepEqual([statusOf(row({ status: 'failed' })).text, tabOf(row({ status: 'failed' }))], ['處理失敗', 'failed'])
+  assert.deepEqual([statusOf(row({ status: 'parsed' })).text, tabOf(row({ status: 'parsed' }))], ['處理中', 'result'])
+})
+
+test('認完人、還沒歸戶的也算沒做完，打開頁面會接著做（TECH-03）', () => {
+  assert.equal(isUnfinished(row({ status: 'identified', assign_status: null })), true)
+  assert.equal(isUnfinished(row({ status: 'identified', assign_status: 'pending' })), false, '在等業務，不是沒做完')
+  assert.equal(isUnfinished(row()), false)
+})
+
+test('略過的註明原因；重複的寫出和哪一份相同（INT-02、INT-03）', () => {
+  const skipped = (o) => describe(row({ status: 'skipped', ...o }), [row({ id: 'm9', file_name: '先到的.eml' })])
+  assert.match(skipped({ skip_reason: 'newsletter' }), /電子報/)
+  assert.match(skipped({ skip_reason: 'duplicate', duplicate_of: 'm9' }), /先到的\.eml/)
+  assert.match(skipped({ skip_reason: 'auto_reply', case_id: 'c1' }), /已記到案件備註/)
+  assert.match(skipped({ skip_reason: 'auto_reply', case_id: null }), /沒有對得上的案件/)
+  assert.match(skipped({ skip_reason: 'not_ours', assigned_by: { name: '業務甲' } }), /業務甲.*不是本公司/)
+})
+
+test('待指定的寫出為什麼沒有自動歸戶；業務指定的寫出是誰（INT-04、FLOW-01）', () => {
+  assert.equal(describe(row({ status: 'identified', assign_status: 'pending', assign_reason: { message: '沒有提到公司名' } })), '沒有提到公司名')
+  assert.match(describe(row({ assign_status: 'assigned', assigned_by: { name: '業務甲' } })), /業務甲 指定/)
+})
+
+test('歸到哪個案件：標明新案或既有；新案待指派（INT-05、FUP-02）', () => {
+  const cases = [{ id: 'c1', case_no: 'T1-2610-001', customer_name: '範例食品', is_imported: false, owner_person_id: null }, { id: 'c2', case_no: 'T1-2609-001', customer_name: '既有公司', is_imported: true, owner_person_id: 'p1' }]
+  assert.equal(caseText(row({ case_id: 'c1' }), cases), 'T1-2610-001 範例食品（新案）')
+  assert.equal(caseText(row({ case_id: 'c2' }), cases), 'T1-2609-001 既有公司（既有）')
+  assert.equal(caseText(row({ case_id: null }), cases), '—')
+  assert.equal(caseCounts(cases), '目前有新案 1 件（待指派 1 件）、既有案件 1 件')
+})
+
+test('指定歸戶：沒選不能送；開新案要填公司和窗口（INT-04）', () => {
+  assert.equal(assignRequest({ choice: null }).ok, false)
+  assert.equal(assignRequest({ choice: 'other', other: '' }).ok, false)
+  assert.equal(assignRequest({ choice: 'new', company: ' ', contact: '陳' }).ok, false)
+  assert.deepEqual(assignRequest({ choice: 'case:c1' }), { ok: true, args: { p_choice: 'case', p_case_id: 'c1' } })
+  assert.deepEqual(assignRequest({ choice: 'other', other: 'c2' }), { ok: true, args: { p_choice: 'case', p_case_id: 'c2' } })
+  assert.deepEqual(assignRequest({ choice: 'new', company: ' 範例 ', contact: ' 陳測試 ' }), { ok: true, args: { p_choice: 'new', p_customer_name: '範例', p_contact_name: '陳測試' } })
+  assert.deepEqual(assignRequest({ choice: 'not_ours' }), { ok: true, args: { p_choice: 'not_ours' } })
 })
