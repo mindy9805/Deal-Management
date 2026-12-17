@@ -13,12 +13,15 @@ import { pickValue } from './select.js'
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
+// 素材的出處（原句、檔名、日期）。素材被標為可疑時多一個 suspicious: true；沒標就不放這個欄位，舊資料與結果完全不變（SEC-02、NFR-01）
+const sourceOf = (m, excerpt) => ({ material_id: m.id, file_name: m.file_name, date: m.date, kind: m.kind, excerpt, ...(m.suspicious === true ? { suspicious: true } : {}) })
+
 // 一個欄位還沒有值時的樣子
 export const blank = () => ({ value: null, raw: null, approx: false, off_option: false, needs_check: false, basis: null, base_date: null, sources: [], suspicious_source: false, note: '' })
 
 // 把一句候選換算成程式用的候選；失敗回 { reject } 或 { unreadable }
 function convert(c, m, def, opts) {
-  const source = { material_id: m.id, file_name: m.file_name, date: m.date, kind: m.kind, excerpt: c.excerpt }
+  const source = sourceOf(m, c.excerpt)
   const base = { field_code: c.field_code, speaker: c.speaker === 'staff' ? 'staff' : 'customer', is_guess: c.is_guess === true, source, shares: Array.isArray(c.shares) ? c.shares : null, approx: false, off_option: false, base_date: null }
   const raw = c.value_text ?? c.excerpt ?? ''
   const type = def.type
@@ -75,6 +78,7 @@ function toField(p, copiedAs) {
       basis: a.copied ? copiedAs : 'material',
       base_date: a.base_date,
       sources: p.sources,
+      suspicious_source: a.source.suspicious === true, // 採用值來自可疑信 → 標「來源：可疑信」，值與判定照用（SEC-02、R-10）
       note: p.note,
     }
   }
@@ -119,7 +123,7 @@ export function buildRequirement({ content, materials = [], aliases = [], newYea
       if (c.same_as) return sameAs.push({ m, c, i, def })
       // 合計組的比例原句：不管總量那句看不看得懂、有沒有數字，比例都先收起來（R-6）
       if (groupByCode.has(c.field_code) && Array.isArray(c.shares) && c.shares.length > 0) {
-        const source = { material_id: m.id, file_name: m.file_name, date: m.date, kind: m.kind, excerpt: c.excerpt }
+        const source = sourceOf(m, c.excerpt)
         shareList.set(c.field_code, [...(shareList.get(c.field_code) || []), { field_code: c.field_code, value: 0, raw: '', approx: false, off_option: false, speaker: c.speaker === 'staff' ? 'staff' : 'customer', is_guess: c.is_guess === true, order: i, source, shares: c.shares }])
       }
       const r = convert(c, m, def, opts)
@@ -149,7 +153,7 @@ export function buildRequirement({ content, materials = [], aliases = [], newYea
     }
     add(c.field_code, {
       field_code: c.field_code, value: t.value, raw: c.value_text ?? c.excerpt, approx: t.approx, off_option: false, speaker: c.speaker === 'staff' ? 'staff' : 'customer',
-      is_guess: c.is_guess === true, source: { material_id: m.id, file_name: m.file_name, date: m.date, kind: m.kind, excerpt: c.excerpt }, shares: null, base_date: null, order: i, copied: true,
+      is_guess: c.is_guess === true, source: sourceOf(m, c.excerpt), shares: null, base_date: null, order: i, copied: true,
     })
   }
   for (const code of new Set(sameAs.map((s) => s.c.field_code))) if (schema.byCode.has(code)) picks.set(code, pick(code))
@@ -183,7 +187,7 @@ export function buildRequirement({ content, materials = [], aliases = [], newYea
     const open = g.members.filter((code) => !isFilled(fields[code]) && !fields[code].unreadable)
     if (!p.adopted || p.off_option || open.length === 0) continue
     if (open.length === 1) {
-      fields[open[0]] = { ...blank(), value: p.value, raw: p.raw, approx: p.approx, basis: 'split', sources: p.sources, note: `合計「${p.raw}」全部算在這一欄` }
+      fields[open[0]] = { ...blank(), value: p.value, raw: p.raw, approx: p.approx, basis: 'split', sources: p.sources, suspicious_source: p.adopted.source.suspicious === true, note: `合計「${p.raw}」全部算在這一欄` }
       continue
     }
     // 比例：取排名最前、有講比例的那一筆（可以是被捨棄的總量那一筆）
@@ -207,7 +211,7 @@ export function buildRequirement({ content, materials = [], aliases = [], newYea
       const v = idx === open.length - 1 ? p.value - used : toSafeInteger(round(div(mul(fromNumber(p.value), fromNumber(pct[code])), fromNumber(100)))) // 四捨五入，0.5 進位（CALC-03）
       used += v
       const shareText = best.shares.find((s) => s.field_code === code)
-      fields[code] = { ...blank(), value: v, raw: shareText ? `${shareText.text}（合計：${p.raw}）` : `合計：${p.raw}`, approx: p.approx, basis: 'split', sources: p.sources, note: `合計「${p.raw}」依比例拆開` }
+      fields[code] = { ...blank(), value: v, raw: shareText ? `${shareText.text}（合計：${p.raw}）` : `合計：${p.raw}`, approx: p.approx, basis: 'split', sources: p.sources, suspicious_source: p.adopted.source.suspicious === true, note: `合計「${p.raw}」依比例拆開` }
     })
   }
 
@@ -233,6 +237,8 @@ export function buildRequirement({ content, materials = [], aliases = [], newYea
     approx_dates: schema.fields.filter((d) => d.type === '日期' && fields[d.code].approx && fields[d.code].basis === 'material').length,
     off_option: schema.fields.filter((d) => fields[d.code].off_option).length,
     conflicts: conflicts.length,
+    // 採用值來自可疑信的欄位數（SEC-02）；W04 表頭用它決定要不要標「來源含可疑信」
+    suspicious_fields: schema.fields.filter((d) => fields[d.code].suspicious_source).length,
   }
   rejected.sort((a, b) => cmp(a.material_id, b.material_id) || a.index - b.index)
   return { fields, totals, conflicts, missing: j.missing, blockers: j.blockers, verdict: j.verdict, summary, rejected }

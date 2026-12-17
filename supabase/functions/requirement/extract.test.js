@@ -136,6 +136,17 @@ test('AC-11：第一次失敗、重試成功 → 照常產生（R-2）', async (
   assert.equal(s.calls.length, 2)
 })
 
+test('3-e：素材的可疑標記帶進規則程式，但不交給 AI——AI 看到的問題和快取都和沒標時一樣（SEC-01、SEC-02、NFR-01）', async () => {
+  const answer = say(cand({ field_code: 'money', excerpt: '預算五萬元', value_text: '五萬元' }))
+  const plain = setup([answer])
+  const a = await extractCase({ ai: plain.ai, clientCode: 'T1', content: FICTION, materials: [mail, note] })
+  const flagged = setup([answer])
+  const b = await extractCase({ ai: flagged.ai, clientCode: 'T1', content: FICTION, materials: [{ ...mail, suspicious: true }, { ...note, suspicious: false }] })
+  assert.deepEqual(b.materials.map((m) => m.suspicious ?? false), [true, false])
+  assert.deepEqual(a.materials.map((m) => m.suspicious ?? false), [false, false])
+  assert.deepEqual(flagged.calls, plain.calls, '標記不進 AI 的問題')
+})
+
 test('金鑰或設定不對（config）不重試，直接停（R-2、TECH-03）', async () => {
   const s = setup([new AiError('config', 'AI 金鑰還沒設定')])
   const r = await extractCase({ ai: s.ai, clientCode: 'T1', content: FICTION, materials: [mail, note] })

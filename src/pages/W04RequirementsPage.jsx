@@ -107,6 +107,14 @@ function W04Screen({ caseNo }) {
             locked={view.lock.locked}
             meta={
               <div className="app-row">
+                {view.suspicious && (
+                  <>
+                    <StatusTag kind="danger" data-rule="SEC-02">
+                      {view.suspicious.text}
+                    </StatusTag>
+                    ｜
+                  </>
+                )}
                 負責業務 {view.case.owner_name ?? '尚未指派'}｜產業設定：{view.configLabel ?? '—'}｜來源素材 {view.materialCount} 份
                 {view.state === 'ok' && (
                   <>

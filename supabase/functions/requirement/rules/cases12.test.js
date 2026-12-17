@@ -110,3 +110,27 @@ test('同樣的素材與設定跑兩次，結果完全相同，素材順序顛�
     assert.deepEqual(buildRequirement({ content, materials: [...materials].reverse() }), a, k.name)
   }
 })
+
+// 3-e（SEC-02、AC-13）：Q-071-7 選 A，哪封信可疑由步驟 8 判斷，這裡手動把信件標成可疑。
+// 標可疑只多標記：判定、缺項、值、衝突筆數都不變；被標的信以外的素材，採用值不會被標。
+test('把信件_D4 標成可疑：判定、缺項、值、衝突筆數照舊；採用值來自該信的欄位都有標記（SEC-02、AC-13）', { skip }, () => {
+  const target = cases.find((k) => k.materials.some((m) => m.path.endsWith('/信件_D4.eml')))
+  assert.ok(target, '12 案裡要有信件_D4')
+  const mk = (suspiciousPath) => target.materials.map((m) => ({ id: m.path, kind: m.kind, file_name: m.file_name, date: m.date, candidates: m.candidates, suspicious: m.path === suspiciousPath }))
+  const content = loadConfig(target.config)
+  const path = target.materials.find((m) => m.path.endsWith('/信件_D4.eml')).path
+  const plain = buildRequirement({ content, materials: mk(null) })
+  const flagged = buildRequirement({ content, materials: mk(path) })
+  assert.equal(flagged.verdict, plain.verdict)
+  assert.deepEqual(flagged.missing, plain.missing)
+  assert.deepEqual(flagged.blockers, plain.blockers)
+  assert.equal(flagged.conflicts.length, plain.conflicts.length)
+  const marked = Object.keys(flagged.fields).filter((c) => flagged.fields[c].suspicious_source)
+  assert.ok(marked.length > 0, '採用自這封信的欄位要有標記')
+  for (const code of Object.keys(flagged.fields)) {
+    assert.equal(flagged.fields[code].value, plain.fields[code].value, `欄位 ${code} 的值不能因為標可疑而改變`)
+    assert.equal(flagged.fields[code].suspicious_source, flagged.fields[code].basis !== 'default' && flagged.fields[code].sources.some((s) => s.material_id === path) && flagged.fields[code].sources[0].material_id === path, `欄位 ${code}`)
+  }
+  assert.equal(flagged.summary.suspicious_fields, marked.length)
+  assert.equal(plain.summary.suspicious_fields, 0)
+})

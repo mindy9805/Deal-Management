@@ -1,5 +1,5 @@
 // W04 需求單確認的顯示規則：把後端存好的需求單變成畫面要的資料（步驟 3 里程碑 3-d，T-8）。
-// 規則：REQ-01、REQ-02、REQ-11、REQ-12、REQ-14、LEAD-01、LEAD-02、FLOW-03、PERM-03、PERM-04、STG-03、CORE-01、CORE-03、NFR-01
+// 規則：REQ-01、REQ-02、REQ-11、REQ-12、REQ-14、LEAD-01、LEAD-02、FLOW-03、PERM-03、PERM-04、STG-03、SEC-02、CORE-01、CORE-03、NFR-01
 // 只整理、只顯示，不換算、不判定（CORE-03）：值、判定、缺項、衝突都是後端存好的；業務打的字原樣送回後端，由後端換算。
 // 欄位、分組、必填、單位、選項、三要素的名稱一律讀設定檔，程式裡沒有產業名稱或欄位代碼（CORE-01）。
 // 純 JavaScript，沒有畫面，node --test 可以直接測；畫面在 FieldTable.jsx 等檔案。
@@ -17,6 +17,9 @@ const RULE_TEXT = {
 }
 const NOTE_AS_TAG = new Set(['僅筆記來源', '僅錄音來源'])
 const NOTE_IN_SOURCE = new Set(['設定檔預設', '業務手動填寫'])
+// 可疑信標記（SEC-02）：只顯示後端存好的 suspicious_source，畫面不判斷哪封信可疑
+export const SUSPICIOUS_TAG = '來源：可疑信'
+export const SUSPICIOUS_HEAD = '來源含可疑信'
 const STATUS_TEXT = { pending: '待確認', confirmed: '已確認' }
 const LOCK_REASON = {
   no_requirement: '還沒有需求單',
@@ -61,6 +64,7 @@ const noteOf = (f) => (f && f.note && !NOTE_AS_TAG.has(f.note) && !NOTE_IN_SOURC
 // 一個欄位的標籤（REQ-01、REQ-02、REQ-14、LEAD-02）
 function tagsOf(f, { conflict, missing }) {
   const tags = []
+  if (f?.suspicious_source === true) tags.push({ kind: 'danger', text: SUSPICIOUS_TAG }) // SEC-02
   if (conflict) tags.push({ kind: 'warning', text: '衝突' })
   if (f?.needs_check) tags.push({ kind: 'warning', text: '待確認' })
   if (f?.off_option) tags.push({ kind: 'info', text: '選項外' })
@@ -127,6 +131,7 @@ export function buildCheck(defs, version) {
     approxNumbers: approxFrom('數字'),
     approxDates: approxFrom('日期'),
     offOption: count((d) => fv[d.code]?.off_option),
+    suspiciousFields: count((d) => fv[d.code]?.suspicious_source === true), // SEC-02
     needsCheck: count((d) => fv[d.code]?.needs_check),
     blockers: (version.blockers ?? []).map((b) => `${b.name}：${b.reason}`),
   }
@@ -155,6 +160,8 @@ export function buildConflicts(rows, defs, derived = []) {
       return {
         id: r.id ?? r.field_code,
         code: r.field_code,
+        // 採用值來自可疑信，而且蓋掉了別的說法（R-10、SEC-02）
+        suspicious: r.adopted?.source?.suspicious === true && (r.candidates ?? []).length > 0,
         title: def?.name ?? names.get(r.field_code) ?? r.field_code,
         adopted: { text: conflictValue(def, r.adopted), source: describeSource(r.adopted?.source), excerpt: r.adopted?.source?.excerpt ?? '' },
         dropped: (r.candidates ?? []).map((c) => ({
@@ -165,7 +172,8 @@ export function buildConflicts(rows, defs, derived = []) {
         })),
       }
     })
-    .sort((a, b) => cmp(order.get(a.code) ?? Infinity, order.get(b.code) ?? Infinity) || cmp(a.code, b.code)) // 順序固定（NFR-01）
+    // 可疑信蓋掉其他來源的排最上面（R-10）；其餘照設定檔欄位順序。順序固定（NFR-01）
+    .sort((a, b) => Number(b.suspicious) - Number(a.suspicious) || cmp(order.get(a.code) ?? Infinity, order.get(b.code) ?? Infinity) || cmp(a.code, b.code))
 }
 
 // ---------- 異動紀錄（STG-03、DEMO-02）----------
@@ -252,6 +260,7 @@ export function buildW04View({ caseRow, people = [], versions = [], versionNo = 
   const isLatest = selected.version_no === latest.version_no
   const defs = config.fields ?? []
   const canEdit = owner && isLatest
+  const check = buildCheck(defs, selected)
   const missingCodes = new Set((Array.isArray(selected.missing) ? selected.missing : []).map((m) => m.field_code))
   return {
     state: 'ok',
@@ -260,7 +269,9 @@ export function buildW04View({ caseRow, people = [], versions = [], versionNo = 
     versionOptions: sorted.map((v) => ({ value: v.version_no, label: versionLabel(v) })),
     confirmedText: confirmedText(selected, people),
     groups: buildGroups(defs, selected.field_values, { conflictCodes: new Set(conflicts.map((c) => c.field_code)), missingCodes }),
-    check: buildCheck(defs, selected),
+    check,
+    // 表頭標「來源含可疑信」：這一版有欄位的採用值來自可疑信（SEC-02、AC-13）；不影響確認與試算的鎖
+    suspicious: check.suspiciousFields > 0 ? { count: check.suspiciousFields, text: SUSPICIOUS_HEAD } : null,
     conflicts: buildConflicts(conflicts, defs, config.derived ?? []),
     history: buildHistory(audit, people, defs),
     canEdit,
