@@ -1,0 +1,57 @@
+{
+  "id": "example-a",
+  "title": "算例 A：活動製作",
+  "config_file": "產業設定_活動製作.xlsx",
+  "source": "試算說明 v1.0 §6",
+  "field_values": {
+    "guests": 180,
+    "outdoor": 0,
+    "need_sound": 1,
+    "need_light": 1,
+    "need_stage": 0,
+    "extra_halfdays": 0,
+    "exec_days": 1
+  },
+  "field_sources": {
+    "guests": "§6 條件「來賓 180 人」",
+    "outdoor": "§6 條件「室內」；是否型 否＝0（§4）",
+    "need_sound": "§6 條件「需要音響與燈光」；是否型 是＝1（§4）",
+    "need_light": "§6 條件「需要音響與燈光」；是否型 是＝1（§4）",
+    "need_stage": "§6 條件「不需要舞台」；是否型 否＝0（§4）",
+    "extra_halfdays": "§6 條件「當天進撤場」；設定檔說明「活動當天以外的進場或撤場，每半天算 1」，當天＝0",
+    "exec_days": "§6 條件「執行 1 天」"
+  },
+  "not_given": {
+    "client_company": "文件未載明（試算用不到）",
+    "contact_name": "文件未載明（試算用不到）",
+    "contact_email": "文件未載明（試算用不到）",
+    "start_date": "文件未載明（試算用不到）",
+    "budget": "文件未載明（試算用不到；議價提示 CALC-06 無法用這份測）",
+    "event_name": "文件未載明（試算用不到）",
+    "venue": "文件未載明（試算用不到）",
+    "closing_report": "文件未載明（試算用不到；只影響範圍項目）"
+  },
+  "expected": {
+    "derived": {
+      "size": 1,
+      "staff": 4,
+      "equip_factor": 1
+    },
+    "items": {
+      "survey": 8000,
+      "staff_cost": 12000,
+      "stage": 0,
+      "sound": 15000,
+      "light": 10000,
+      "planning": 5550
+    },
+    "cost": 50550,
+    "mgmt_fee": 6066,
+    "cost_plus_mgmt": 56616,
+    "suggested_price": 80880,
+    "floor_price": 69044,
+    "price_with_tax": 84924,
+    "margin_pct_1dp": 30.0
+  },
+  "expected_source": "試算說明 §6 衍生值與表格；PRD CALC-05 驗證案例"
+}

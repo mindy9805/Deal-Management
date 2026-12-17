@@ -1,0 +1,59 @@
+{
+  "id": "example-b",
+  "title": "算例 B：裝潢",
+  "config_file": "產業設定_裝潢.xlsx",
+  "source": "試算說明 v1.0 §7",
+  "field_values": {
+    "site_type": "辦公室",
+    "total_ping": 12,
+    "demo_ping": 0,
+    "elec_ping": 12,
+    "wood_ping": 6,
+    "paint_ping": 12,
+    "material_grade": "中",
+    "with_design": 1,
+    "start_date": "2026-11-02",
+    "target_finish_date": "2026-12-01"
+  },
+  "field_sources": {
+    "site_type": "§7 條件「辦公室 12 坪」",
+    "total_ping": "§7 條件「辦公室 12 坪」",
+    "demo_ping": "§7 條件「不拆除」；設定檔說明「未提及填 0」",
+    "elec_ping": "§7 條件「水電 12 坪」",
+    "wood_ping": "§7 條件「木作 6 坪」",
+    "paint_ping": "§7 條件「油漆 12 坪」",
+    "material_grade": "§7 條件「材料中等級」；選項 標準／中／高",
+    "with_design": "§7 條件「含設計」；是否型 是＝1（§4）",
+    "start_date": "§7 條件「11/2 開工」；年份文件未載明，依 PRD REQ-06 取基準日 2026-10-14 之後最近的那天",
+    "target_finish_date": "§7 條件「12/1 完工」；年份文件未載明，依 PRD REQ-06 取基準日 2026-10-14 之後最近的那天"
+  },
+  "not_given": {
+    "client_company": "文件未載明（試算用不到）",
+    "contact_name": "文件未載明（試算用不到）",
+    "contact_email": "文件未載明（試算用不到）",
+    "budget": "文件未載明（試算用不到；議價提示 CALC-06 無法用這份測）",
+    "site_address": "文件未載明（試算用不到）"
+  },
+  "expected": {
+    "derived": {
+      "grade_factor": 1.3,
+      "duration_days": 29,
+      "rush_factor": 1.15
+    },
+    "items": {
+      "design": 36000,
+      "demo": 0,
+      "elec": 71760,
+      "wood": 71760,
+      "paint": 26910
+    },
+    "cost": 206430,
+    "mgmt_fee": 20643,
+    "cost_plus_mgmt": 227073,
+    "suggested_price": 302764,
+    "floor_price": 267145,
+    "price_with_tax": 317902,
+    "margin_pct_1dp": 25.0
+  },
+  "expected_source": "試算說明 §7 衍生值與表格；PRD CALC-05 驗證案例"
+}
