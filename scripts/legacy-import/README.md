@@ -11,7 +11,7 @@
 
 ## 執行前
 
-- 這個分支已合併到 `main`，而且資料庫結構（`supabase/migrations/20261217100000_e2_legacy_import.sql`）已部署到雲端。
+- 這個分支已合併到 `main`，而且資料庫結構（`supabase/migrations/20261217110000_e2_legacy_import.sql`）已部署到雲端。
 - 電腦上有 `_private/設定檔/案件追蹤表_0915-1013.xlsx`。
 - 雲端資料庫已經有三家試用客戶與人員名單（步驟 1 匯入的那份）。
 
