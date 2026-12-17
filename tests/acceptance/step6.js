@@ -1,20 +1,28 @@
-// 步驟 6 驗收（里程碑 6-b）：走真的登入、真的 calc 與 quote-doc 函式、真的資料庫與儲存區，
+// 步驟 6 驗收（里程碑 6-b、6-c）：走真的登入、真的 calc 與 quote-doc 函式、真的資料庫與儲存區，
 // 資料層用前端同一份 src/features/quote/api.js（W07 只是把這些結果畫出來）。
-// 規則：QUOTE-01、QUOTE-03、QUOTE-05、QUOTE-06、TECH-02、APV-08、PERM-02、CORE-03
+// 6-c 的寄出：quote-doc 的處理程式在這裡直接跑，接真的資料庫與寄信出口，只有 Gmail 是假的，不會寄出任何信。
+// 規則：QUOTE-01、QUOTE-03、QUOTE-05、QUOTE-06、TECH-02、APV-08、PERM-02、CORE-03、FLOW-03、NFR-04、DEMO-01
 //
 // 只在本機跑，會在本機資料庫（虛構公司 T1）新增案件、報價與檔案，所以不跟著 node --test 一起跑。步驟：
 //   1. supabase start               （本機資料庫要先開著；有 seed 的虛構公司 T1～T3、T1 有「示範設定一」）
 //   2. supabase functions serve     （另開一個終端機，開著不關）
 //   3. node --test tests/acceptance/step6.js
 // 每次執行都用新的案件編號（E6-時間）；最後留下一件已存檔的展示案件，印出在 Supabase Studio 看檔案的位置。
+// 測試信箱沒填時，暫時填 box@example.test，跑完改回空的。
 import assert from 'node:assert/strict'
-import { before, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createClient } from '@supabase/supabase-js'
 import { callCalc, decideQuote } from '../../src/features/calc/api.js'
 import { callQuoteDoc, loadQuote, prepareAndSaveFiles, toBase64 } from '../../src/features/quote/api.js'
+import { createQuoteData } from '../../supabase/functions/quote-doc/data.js'
+import { handleQuoteDoc } from '../../supabase/functions/quote-doc/handlers.js'
+import { createStore } from '../../supabase/functions/_shared/mail/data.js'
+import { createGmail } from '../../supabase/functions/_shared/mail/gmail.js'
+import { createMailer } from '../../supabase/functions/_shared/mail/mailer.js'
+import { recipientsOf } from '../../supabase/functions/_shared/mail/message.js'
 import { docxText, numbersIn } from '../helpers/docx-text.js'
 
 const local = JSON.parse(execFileSync('supabase', ['status', '-o', 'json'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString())
@@ -46,24 +54,29 @@ async function signIn(email) {
   return client
 }
 
-let sales, manager, outsider, people, configId
+let sales, manager, outsider, people, configId, mailboxBefore
+const BOX = 'box@example.test'
 const personId = (email) => people.find((p) => p.email === email).id
 
 // 建一件已確認需求單的案件，試算（算例 A），回傳案件編號與最新一版報價
-async function newQuotedCase(suffix) {
+async function newQuotedCase(suffix, extra = {}) {
   const caseNo = `${RUN}-${suffix}`
-  const c = await admin('cases', { method: 'POST', prefer: 'return=representation', body: { client_code: 'T1', case_no: caseNo, customer_name: '驗收範例公司', owner_person_id: personId(SALES), industry_config_id: configId } })
+  const c = await admin('cases', { method: 'POST', prefer: 'return=representation', body: { client_code: 'T1', case_no: caseNo, customer_name: '驗收範例公司', owner_person_id: personId(SALES), industry_config_id: configId, ...extra } })
   assert.equal(c.status, 201, JSON.stringify(c.data))
   const r = await admin('requirement_versions', {
     method: 'POST', prefer: 'return=representation',
-    body: { client_code: 'T1', case_id: c.data[0].id, version_no: 1, status: 'confirmed', industry_config_id: configId, field_values: A.field_values, lead_status: 'lead' },
+    body: {
+      client_code: 'T1', case_id: c.data[0].id, version_no: 1, status: 'confirmed', industry_config_id: configId, lead_status: 'lead',
+      // SEC-03：寄信出口會比對案件和已確認需求單的窗口信箱，兩邊要一樣
+      field_values: extra.contact_email ? { ...A.field_values, contact_email: { value: extra.contact_email } } : A.field_values,
+    },
   })
   assert.equal(r.status, 201, JSON.stringify(r.data))
   const ran = await callCalc(sales, { action: 'run', case_no: caseNo })
   assert.ok(ran.ok && ran.data.status === 'ok', ran.error)
   const q = await loadQuote({ client: sales, caseNo })
   assert.ok(q.ok, q.error)
-  return { caseNo, quoteId: q.data.quote.id }
+  return { caseNo, caseId: c.data[0].id, quoteId: q.data.quote.id }
 }
 async function approve(caseNo, quoteId) {
   const { error } = await sales.rpc('submit_quote', { p_quote_id: quoteId })
@@ -89,6 +102,11 @@ before(async () => {
   assert.equal(cfg.length, 1, '本機資料庫要有 T1 的「示範設定一」（seed）')
   configId = cfg[0].id
   ;[sales, manager, outsider] = await Promise.all([signIn(SALES), signIn('t1-manager@example.test'), signIn('t2-manager@example.test')])
+  mailboxBefore = (await admin('system_settings?select=test_mailbox&id=eq.1')).data[0].test_mailbox
+  if (!mailboxBefore) assert.equal((await admin('system_settings?id=eq.1', { method: 'PATCH', body: { test_mailbox: BOX } })).status, 204)
+})
+after(async () => {
+  if (!mailboxBefore) await admin('system_settings?id=eq.1', { method: 'PATCH', body: { test_mailbox: null } })
 })
 
 test('還沒核准的報價不能帶入單號、不能存檔（APV-08）', async () => {
@@ -154,4 +172,123 @@ test('不是負責業務（主管）不能存檔（PERM-03）', async () => {
   const r = await prepareAndSaveFiles({ client: manager, caseNo: c.caseNo, quoteId: c.quoteId, fontBase64: FONT })
   assert.equal(r.ok, false)
   assert.equal((await admin(`quotes?select=files&id=eq.${c.quoteId}`)).data[0].files, null)
+})
+
+// ── 6-c：寄前掃描與寄出（QUOTE-01、FLOW-03、NFR-04、DEMO-01）──
+
+// 假的 Gmail：記下每一封，回一個訊息編號；寄信出口其他部分（資料庫、列級權限、寄信紀錄、測試信箱）都是真的
+const gmailCalls = []
+const gmailFetch = async (url, init) => {
+  if (String(url).includes('oauth2')) return new Response(JSON.stringify({ access_token: 'fake' }))
+  gmailCalls.push(init.body)
+  return new Response(JSON.stringify({ id: `gm-${RUN}-${gmailCalls.length}`, threadId: `th-${gmailCalls.length}` }))
+}
+const mail = createMailer({ store: createStore({ fetch, url: URL_, anonKey: KEY, serviceKey: ADMIN }), gmail: createGmail({ fetch: gmailFetch, env: () => 'fake' }), cronSecret: () => 'unused' })
+const quoteDoc = async (client, args) => {
+  const token = (await client.auth.getSession()).data.session.access_token
+  return handleQuoteDoc(createQuoteData({ url: URL_, anonKey: KEY, serviceKey: ADMIN }), token, args, mail)
+}
+const CONTACT = { contact_name: '驗收窗口', contact_email: 'window@client.example.test' }
+// 從寄出的信裡拆出附件：回傳每個附件的檔名與內容
+function attachmentsOf(raw) {
+  const boundary = raw.match(/boundary="([^"]+)"/)?.[1]
+  if (!boundary) return []
+  return raw.split(`--${boundary}`).filter((part) => /Content-Disposition: attachment/i.test(part)).map((part) => {
+    const [head, ...body] = part.split(/\r\n\r\n/)
+    return { head, bytes: new Uint8Array(Buffer.from(body.join('').replace(/\s+/g, ''), 'base64')) }
+  })
+}
+
+test('還沒核准不能寄：寄出按鈕的後端擋下，Gmail 沒有被呼叫，也沒有寄信紀錄（AC-4、APV-08）', async () => {
+  const c = await newQuotedCase('send-draft', CONTACT)
+  const calls = gmailCalls.length
+  const r = await quoteDoc(sales, { action: 'send', case_no: c.caseNo, quote_id: c.quoteId })
+  assert.equal(r.status, 409)
+  assert.equal(gmailCalls.length, calls)
+  assert.deepEqual((await admin(`mail_logs?select=id&ref_id=eq.${c.quoteId}`)).data, [])
+  assert.equal((await admin(`quotes?select=status&id=eq.${c.quoteId}`)).data[0].status, 'draft')
+})
+
+test('核准後寄出：只寄到測試信箱、只附 PDF、和存的檔一樣；報價變已寄出，案件階段不動（AC-5、AC-6、FLOW-03、NFR-04、DEMO-01）', async () => {
+  const c = await newQuotedCase('send', CONTACT)
+  await approve(c.caseNo, c.quoteId)
+  const stageBefore = (await admin(`cases?select=stage&id=eq.${c.caseId}`)).data[0].stage
+
+  // 寄出前畫面上的掃描與信件預覽
+  const v = await quoteDoc(sales, { action: 'view', case_no: c.caseNo })
+  assert.equal(v.status, 200, JSON.stringify(v.body))
+  assert.deepEqual([v.body.scan.ok, v.body.scan.items], [true, []], JSON.stringify(v.body.scan))
+  assert.equal(v.body.mail.to[0].email, 'window@client.example.test')
+
+  // 和 W07 按「寄出」一樣：先帶入單號並存檔（真的函式），再寄出
+  const saved = await prepareAndSaveFiles({ client: sales, caseNo: c.caseNo, quoteId: c.quoteId, fontBase64: FONT })
+  assert.ok(saved.ok, saved.error)
+  const calls = gmailCalls.length
+  const r = await quoteDoc(sales, { action: 'send', case_no: c.caseNo, quote_id: c.quoteId })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(gmailCalls.length, calls + 1)
+
+  const q = (await admin(`quotes?select=status,sent_on,mail_log_id,quote_no,files&id=eq.${c.quoteId}`)).data[0]
+  assert.deepEqual([q.status, q.sent_on], ['sent', '2026-10-14'])
+  const log = (await admin(`mail_logs?select=id,status,kind,client_code,case_id,actual_to,original_to,sent_on&ref_id=eq.${c.quoteId}`)).data
+  assert.equal(log.length, 1)
+  assert.deepEqual([log[0].id, log[0].status, log[0].kind, log[0].client_code, log[0].case_id, log[0].actual_to, log[0].original_to, log[0].sent_on],
+    [q.mail_log_id, 'sent', 'quote', 'T1', c.caseId, [BOX], ['window@client.example.test'], '2026-10-14'])
+
+  const raw = gmailCalls.at(-1)
+  const who = recipientsOf(raw)
+  assert.deepEqual([...new Set([...who.to, ...who.cc, ...who.other])], [BOX])
+  const files = attachmentsOf(raw)
+  assert.equal(files.length, 1, '只附一個檔')
+  assert.match(files[0].head, /application\/pdf/)
+  assert.match(files[0].head, new RegExp(`${q.quote_no}\\.pdf`))
+  assert.equal(sha(files[0].bytes), q.files.pdf.sha256)
+  assert.equal((await admin(`cases?select=stage&id=eq.${c.caseId}`)).data[0].stage, stageBefore)
+
+  // 再按一次：已寄出，不會再寄
+  const again = await quoteDoc(sales, { action: 'send', case_no: c.caseNo, quote_id: c.quoteId })
+  assert.equal(again.status, 409)
+  assert.equal(gmailCalls.length, calls + 1)
+  console.log(`\n已寄出的展示案件：${c.caseNo}（W07 會顯示「已寄出」與寄出日 2026-10-14）。`)
+})
+
+test('手動項目名稱有「成本」：寄前掃描擋下，不能送核，指出是哪一欄（AC-3、QUOTE-01）', async () => {
+  const c = await newQuotedCase('scan', CONTACT)
+  const added = await callCalc(sales, { action: 'add_item', case_no: c.caseNo, name: '人力成本補貼', amount: 1000 })
+  assert.ok(added.ok && added.data.status === 'ok', added.error)
+  const q = await loadQuote({ client: sales, caseNo: c.caseNo })
+  const quoteId = q.data.quote.id
+
+  const v = await quoteDoc(sales, { action: 'view', case_no: c.caseNo })
+  assert.equal(v.body.scan.ok, false)
+  assert.ok(v.body.scan.items.some((it) => it.message.includes('項目明細')), JSON.stringify(v.body.scan.items))
+
+  const r = await quoteDoc(sales, { action: 'submit', case_no: c.caseNo, quote_id: quoteId })
+  assert.equal(r.status, 409)
+  assert.equal((await admin(`quotes?select=status&id=eq.${quoteId}`)).data[0].status, 'draft')
+})
+
+test('寄出後改價 → 核准 → 再寄：沿用原單號加 -R1，舊版保留已寄出紀錄（QUOTE-05、AC-4）', async () => {
+  const c = await newQuotedCase('send-r1', CONTACT)
+  await approve(c.caseNo, c.quoteId)
+  assert.ok((await prepareAndSaveFiles({ client: sales, caseNo: c.caseNo, quoteId: c.quoteId, fontBase64: FONT })).ok)
+  const first = await quoteDoc(sales, { action: 'send', case_no: c.caseNo, quote_id: c.quoteId })
+  assert.equal(first.status, 200, JSON.stringify(first.body))
+  const firstNo = (await admin(`quotes?select=quote_no&id=eq.${c.quoteId}`)).data[0].quote_no
+
+  const repriced = await callCalc(sales, { action: 'reprice', case_no: c.caseNo, price: 90000, reason: '客戶加需求' })
+  assert.ok(repriced.ok, repriced.error)
+  const v2 = (await loadQuote({ client: sales, caseNo: c.caseNo })).data.quote
+  assert.notEqual(v2.id, c.quoteId)
+  await approve(c.caseNo, v2.id)
+  assert.ok((await prepareAndSaveFiles({ client: sales, caseNo: c.caseNo, quoteId: v2.id, fontBase64: FONT })).ok)
+  const second = await quoteDoc(sales, { action: 'send', case_no: c.caseNo, quote_id: v2.id })
+  assert.equal(second.status, 200, JSON.stringify(second.body))
+
+  const rows = (await admin(`quotes?select=id,version_no,status,quote_no&case_id=eq.${c.caseId}&order=version_no`)).data
+  assert.deepEqual(rows.map((q) => [q.version_no, q.quote_no]), [[1, firstNo], [2, `${firstNo}-R1`]])
+  assert.deepEqual(rows.map((q) => q.status), ['sent', 'sent'])
+  // 舊版已寄出，不能再寄
+  const old = await quoteDoc(sales, { action: 'send', case_no: c.caseNo, quote_id: c.quoteId })
+  assert.equal(old.status, 409)
 })

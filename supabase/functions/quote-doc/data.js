@@ -1,6 +1,6 @@
 // quote-doc 的資料層。規則：PERM-02、TECH-02、TECH-03、APV-08
 // 讀取一律用呼叫者的權杖，靠資料庫的列級權限只讀得到自己公司的資料（PERM-02）；
-// 管理金鑰只用在兩件事：把檔案存進 quotes 儲存區（登入者沒有寫入權限）、呼叫 record_quote_files（只給後端）。
+// 管理金鑰只用在三件事：把檔案存進 quotes 儲存區（登入者沒有寫入權限）、呼叫 record_quote_files 與 finish_quote_send（只給後端）。
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export class QuoteDataError extends Error {
@@ -34,7 +34,7 @@ export function createQuoteData({ url, anonKey, serviceKey, fetcher = fetch }) {
     whoami: (token) => rest('rpc/whoami', { token, body: {} }),
 
     readCase: (token, caseNo, clientCode) => one('cases', token, {
-      select: 'id,client_code,case_no,customer_name,contact_name,contact_email,owner_person_id,industry_config_id,is_imported',
+      select: 'id,client_code,case_no,customer_name,contact_name,contact_email,owner_person_id,industry_config_id,is_imported,stage',
       client_code: 'eq.' + clientCode,
       case_no: 'eq.' + caseNo,
     }),
@@ -43,7 +43,7 @@ export function createQuoteData({ url, anonKey, serviceKey, fetcher = fetch }) {
     readQuotes: (token, caseRow) => rest('quotes', {
       token,
       params: {
-        select: 'id,version_no,status,price_net,tax,gross,quote_no,quote_date,valid_until,sent_on,calc_result_id,summary,files,is_imported',
+        select: 'id,version_no,status,approval_level,price_net,tax,gross,quote_no,quote_date,valid_until,sent_on,calc_result_id,summary,files,is_imported',
         client_code: 'eq.' + caseRow.client_code,
         case_id: 'eq.' + caseRow.id,
         order: 'version_no.desc',
@@ -90,5 +90,11 @@ export function createQuoteData({ url, anonKey, serviceKey, fetcher = fetch }) {
     },
 
     recordFiles: (body) => rest('rpc/record_quote_files', { service: true, body }),
+
+    // APV-01、APV-05：送核用呼叫者的權杖呼叫既有的 submit_quote，由資料庫確認是負責業務、草稿或退回（6-c，R-12）
+    submit: (token, quoteId) => rest('rpc/submit_quote', { token, body: { p_quote_id: quoteId } }),
+
+    // QUOTE-06、APV-01：寄出後記下已寄出、寄出日與寄信紀錄（只給後端，管理金鑰；6-c）
+    finish: (body) => rest('rpc/finish_quote_send', { service: true, body }),
   }
 }
