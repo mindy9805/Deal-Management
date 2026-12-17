@@ -129,6 +129,8 @@ test('匯入案件改價持續使用原始成本基礎，已寄出原價仍可�
   assert.equal(writes[0].p_quote.summary.floor_price, 8353)
   assert.equal(writes[0].p_quote.summary.margin_pct_1dp, '25.3')
   assert.equal(writes[0].p_quote.summary.base, 'imported')
+  // APV-08、QUOTE-03：匯入案件沒有試算結果，這一版要記下用哪一版產業設定，寄出時有效天數才找得到、也不會變
+  assert.equal(writes[0].p_quote.summary.industry_config_id, 'cfg-1')
   assert.equal((await send('reprice', { price: 9000 })).status, 200)
   assert.equal(writes[1].p_quote.summary.cost_plus_mgmt, 7100)
   assert.equal(writes[1].p_quote.summary.prev_price_net, 9500)

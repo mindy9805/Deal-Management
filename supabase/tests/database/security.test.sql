@@ -16,8 +16,8 @@ select set_eq($$
   select p.proname::text from pg_proc p
   where p.pronamespace = 'public'::regnamespace and has_function_privilege('authenticated', p.oid, 'execute') $$,
   $$ values ('can_sign_in'), ('whoami'), ('list_switchable_people'), ('switch_identity'), ('record_manual_action'), ('review_industry_config'), ('is_case_owner'), ('resolve_material'),
-    ('submit_quote'), ('decide_quote'), ('assign_case_owner') $$,
-  '登入者只能呼叫這 11 個函式（assign_case_owner：業務主管指派負責業務，函式自己檢查是不是主管，FUP-02）；save_industry_config、save_intake_matches、save_calc_run、save_quote_version 只給後端（INV-10）；送核與核准由函式自己檢查資格（APV-01、APV-06）');
+    ('submit_quote'), ('decide_quote'), ('assign_case_owner'), ('prepare_quote_send') $$,
+  '登入者只能呼叫這 12 個函式（assign_case_owner：業務主管指派負責業務，函式自己檢查是不是主管，FUP-02）；save_industry_config、save_intake_matches、save_calc_run、save_quote_version 只給後端（INV-10）；送核、核准、寄出前帶入單號由函式自己檢查資格（APV-01、APV-06、QUOTE-05）');
 
 select is_empty($$
   select p.proname from pg_proc p

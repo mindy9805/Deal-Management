@@ -10,6 +10,8 @@ import { dayNumber, evaluate, num, str } from '../_shared/formula/evaluate.js'
 export const REQUIRED_PARAMS = Object.freeze(['mgmt_rate', 'target_margin', 'min_margin'])
 // 含稅總價 ＝ 報價未稅 × 1.05（CALC-02、試算說明 §3）
 const TAX_FACTOR = fromText('1.05')
+// 報價單上稅額那一列的名稱，和上面的稅率一起改（QUOTE-01：金額只列未稅、稅額、含稅）
+export const TAX_LABEL = '營業稅 5%'
 const ONE = fromInt(1)
 const HUNDRED = fromInt(100)
 const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
@@ -64,7 +66,34 @@ export function runCalc({ content, fieldValues = {}, manualItems = [] }) {
   }
 }
 
-function calculate(content, fieldValues, manualItems) {
+// QUOTE-02（步驟 6 設計 R-3）：範圍項目的條件用「和這次試算相同的值」算：需求欄位、試算參數、衍生計算、計價項目。
+// conditions：範圍項目的列 [{ row, condition }]；只算條件直接或間接用到的列，這些列引用的欄位要有值，缺了就和試算一樣回錯誤（CALC-09）。
+// 回傳 { ok: true, lookup }（代碼 → 解譯器的值），或和 runCalc 一樣的失敗；不回傳任何金額（CORE-03）。
+export function valuesOf({ content, fieldValues = {}, manualItems = [], conditions = [] }) {
+  try {
+    return calculate(content ?? {}, fieldValues ?? {}, manualItems ?? [], conditions ?? [])
+  } catch (e) {
+    if (e instanceof CalcError) return failed({ reason: e.reason })
+    throw e
+  }
+}
+
+// 範圍條件直接或間接引用到的列（衍生計算、計價項目），加上條件本身；保持原本由上而下的順序
+function rowsNeededBy(rows) {
+  const byCode = new Map(rows.filter((r) => r.code).map((r) => [r.code, r]))
+  const keep = new Set()
+  const stack = rows.filter((r) => r.sheet === '範圍項目')
+  while (stack.length) {
+    const r = stack.pop()
+    if (keep.has(r)) continue
+    keep.add(r)
+    for (const code of collectRefs(r.ast)) if (byCode.has(code)) stack.push(byCode.get(code))
+  }
+  return rows.filter((r) => keep.has(r))
+}
+
+// conditions 是 null：一般試算，回傳完整結果；是陣列：只要試算用的值（valuesOf）
+function calculate(content, fieldValues, manualItems, conditions = null) {
   const fields = content.fields ?? []
   const params = content.params ?? []
   const derived = content.derived ?? []
@@ -75,6 +104,9 @@ function calculate(content, fieldValues, manualItems) {
   const rows = [
     ...derived.map((d) => ({ sheet: '衍生計算', row: d.row, code: d.code, name: d.name, formula: d.formula })),
     ...items.map((it) => ({ sheet: '計價項目', row: it.row, code: it.code, name: it.name, category: it.category, formula: it.formula })),
+    // 範圍項目的條件排在最後，可以引用上面所有的列（和匯入檢查一樣，config-book.js）
+    ...(conditions ?? []).filter((s) => String(s?.condition ?? '').trim() !== '')
+      .map((s) => ({ sheet: '範圍項目', row: s.row, formula: s.condition })),
   ]
   const known = [...fields, ...params].map((x) => x.code)
   const formulaErrors = checkFormulaRows(rows, known)
@@ -83,13 +115,15 @@ function calculate(content, fieldValues, manualItems) {
     return failed({ reason: first.reason, sheet: first.sheet, row: first.row, code: first.code ?? null, problems: formulaErrors })
   }
   for (const r of rows) r.ast = parseFormula(r.formula).ast
+  // valuesOf（範圍條件）只算條件用得到的列與欄位：匯入案件沒有試算時，計價項目用到、條件用不到的欄位沒填不擋（QUOTE-02、R-3）
+  const used = conditions ? rowsNeededBy(rows) : rows
 
   // 2. 事前檢查（設計 R-6）：公式引用到的欄位都有值、格式對；參數都是數字；三個必要參數都在。
   //    連 if 沒走到的那一邊引用的欄位也要有值（假設：照 REQ-14「被公式引用」的寫法）。
   const scope = new Map()
   const problems = []
   const missing = []
-  const referenced = new Set(rows.flatMap((r) => collectRefs(r.ast)))
+  const referenced = new Set(used.flatMap((r) => collectRefs(r.ast)))
   const inputs = []
   for (const f of fields) {
     if (!referenced.has(f.code)) continue
@@ -145,7 +179,7 @@ function calculate(content, fieldValues, manualItems) {
 
   // 3. 衍生計算由上而下，值不四捨五入（試算說明 §2；設計 R-1）
   const derivedOut = []
-  for (const r of rows.filter((x) => x.sheet === '衍生計算')) {
+  for (const r of used.filter((x) => x.sheet === '衍生計算')) {
     const v = evalRow(r, lookup)
     if (v.failed) return v.failed
     scope.set(r.code, v.value)
@@ -155,7 +189,7 @@ function calculate(content, fieldValues, manualItems) {
   // 4. 計價項目由上而下，每項四捨五入到元；後面的項目引用的是四捨五入後的金額（試算說明 §2；設計 R-1）
   const itemsOut = []
   let cost = fromInt(0)
-  for (const r of rows.filter((x) => x.sheet === '計價項目')) {
+  for (const r of used.filter((x) => x.sheet === '計價項目')) {
     const v = evalRow(r, lookup)
     if (v.failed) return v.failed
     const amount = fromInt(v.amount)
@@ -172,6 +206,7 @@ function calculate(content, fieldValues, manualItems) {
     cost = add(cost, fromInt(m.amount))
     itemsOut.push({ key: m.key, code: null, name: m.name, category: '手動項目', formula: null, amount: m.amount, manual: true, author_person_id: m.author_person_id ?? null })
   }
+  if (conditions) return { ok: true, lookup }
 
   // 6. 成本 → 管理費、建議報價、公司底價、含稅總價（各自四捨五入到元）、毛利率（不四捨五入）（CALC-02）
   const mgmt = round(mul(cost, paramValue.mgmt_rate))

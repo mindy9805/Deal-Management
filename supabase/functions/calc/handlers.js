@@ -58,6 +58,8 @@ function quotePayload(state, basis, price, reason, kind) {
       thresholds: approval.thresholds,
       change_kind: kind,
       prev_price_net: state.quote?.price_net ?? null,
+      // APV-08、QUOTE-03：記下這一版用的產業設定。匯入案件改價沒有試算結果，寄出時靠它找有效天數，核准後也不會變
+      industry_config_id: state.config?.id ?? null,
     },
   }
 }
