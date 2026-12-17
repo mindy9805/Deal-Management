@@ -22,6 +22,12 @@ export function surname(name) {
   return DOUBLE.find((d) => bare.startsWith(d)) ?? bare[0]
 }
 
+// 是不是同一個人：姓名相同，或其中一邊只寫了姓和稱呼（「陳小姐」）。補信箱之前用，補錯會寄錯人（FUP-02）
+function samePersonName(a, b) {
+  const [x, y] = [a, b].map((n) => (n ?? '').normalize('NFKC').replace(/\s+/g, '').toLowerCase().replace(TITLE, ''))
+  return surname(a) !== null && surname(a) === surname(b) && (x === y || x === surname(a) || y === surname(b))
+}
+
 // 別名表 → 查正式名稱。同一個寫法指到兩家時當作沒有，不自動配錯
 function aliasTable(aliases) {
   const table = new Map()
@@ -127,8 +133,9 @@ export function planMatches({ materials, settled, cases, aliases, client, newId 
       if (hit.length === 1) return done(m, hit[0])
       if (hit.length > 1) return wait(m, 'many_cases', because(hit, '窗口信箱相同'))
       if (sameEmail.length) return wait(m, 'company_differs', because(sameEmail, '窗口信箱相同'))
-      // 案件還沒有信箱：公司、姓氏相同就補上；已經有信箱的不覆蓋（SEC-03）
+      // 案件還沒有信箱：公司相同、是同一個人就補上；已經有信箱的不覆蓋（SEC-03）。只補空白，所以一案最多補一次
       if (samePerson.length === 1 && !samePerson[0].contact_email) {
+        if (!samePersonName(contact, samePerson[0].contact_name)) return wait(m, 'contact_differs', because(samePerson, '公司與窗口姓氏相同'))
         samePerson[0].contact_email = email
         emails.push({ case_id: samePerson[0].id, email })
         return done(m, samePerson[0])

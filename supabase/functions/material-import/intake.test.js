@@ -235,14 +235,14 @@ test('電子報、自動回覆讀完就略過並註明原因，不問 AI；一�
 })
 
 // 歸戶：讀資料 → 比對 → 一次寫入。規則在 match.test.js，這裡只測流程
-function matching({ stale = 0 } = {}) {
+function matching({ stale = 0, awaitingLegacy = false } = {}) {
   const t = { loads: 0, saved: [] }
   const material = { id: 'm1', kind: 'note', status: 'identified', assign_status: null, skip_reason: null, dedupe_key: null, file_name: '筆記_某甲_1007.txt', material_date: '2026-10-07', material_time: null, content: { text: '', author: '某甲' }, identity: { companies: ['範例食品'], contact: '陳小姐', email: null, email_ambiguous: false } }
   const store = {
     loadForMatch: async () => { t.loads++; return { materials: [material], settled: [], cases: t.loads > 1 ? [{ id: 'c1', customer_name: '範例食品', contact_name: '陳測試', contact_email: null, status: '進行中' }] : [], aliases: [] } },
     saveMatch: async (plan, seen) => { t.saved.push([plan, seen]); return t.saved.length > stale },
   }
-  return { t, run: () => matchAll({ store, client: { ...client, activeStaff: ['王某甲'] }, newId: () => 'new1' }) }
+  return { t, run: () => matchAll({ store, client: { ...client, activeStaff: ['王某甲'], awaitingLegacy }, newId: () => 'new1' }) }
 }
 
 test('歸戶一次寫入；寫入前要核對看到的案件數（TECH-03）', async () => {
@@ -255,6 +255,13 @@ test('比對到一半有人開了新案：重讀再比對，不會開成兩案�
   const s = matching({ stale: 1 })
   await s.run()
   assert.deepEqual([s.t.loads, s.t.saved[1][1], s.t.saved[1][0].cases.length, s.t.saved[1][0].materials[0].case_id], [2, 1, 0, 'c1'])
+})
+
+test('既有案件還沒匯入：不歸戶、不開新案，說明原因；匯入後再跑就接著做（INT-05、STG-05）', async () => {
+  const s = matching({ awaitingLegacy: true })
+  assert.equal((await s.run()).stop, 'legacy')
+  assert.equal(s.t.saved.length, 0)
+  assert.deepEqual(await matching().run(), {})
 })
 
 test('一直有人在改就停下來，不會無限重試', async () => {

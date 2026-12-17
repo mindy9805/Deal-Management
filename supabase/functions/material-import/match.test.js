@@ -88,6 +88,27 @@ test('案件還沒有信箱：公司、姓氏相同就歸戶並補上信箱；�
   assert.deepEqual(plan([mail(['範例食品'], '陳測試', 'chen@food.example.test')], { cases: [kase()] }).emails, [])
 })
 
+test('補信箱要是同一個人：只寫姓和稱呼可以，同姓但名字不同就問業務（FUP-02、SEC-03）', () => {
+  const run = (inCase, inMail) => {
+    const c = kase({ contact_email: null, contact_name: inCase })
+    const m = mail(['範例食品'], inMail, 'chen@food.example.test')
+    const p = plan([m], { cases: [c] })
+    return [p.code(m), p.emails.length, p.cases.length]
+  }
+  assert.deepEqual([run('陳小姐', '陳大文'), run('陳大文', '陳小姐'), run('陳大文', '陳大文')], [[null, 1, 0], [null, 1, 0], [null, 1, 0]])
+  assert.deepEqual(run('陳大文', '陳小美'), ['contact_differs', 0, 0])
+})
+
+test('同一案先後來兩個信箱：只補一個，換上傳順序結果相同（NFR-01、SEC-03）', () => {
+  const c = kase({ contact_email: null })
+  const a = mail(['範例食品'], '陳測試', 'a@food.example.test', { material_date: '2026-10-01' })
+  const b = mail(['範例食品'], '陳測試', 'b@food.example.test', { material_date: '2026-10-02' })
+  for (const list of [[a, b], [b, a]]) {
+    const p = plan(list, { cases: [c] })
+    assert.deepEqual([p.emails, p.case(a), p.code(b)], [[{ case_id: c.id, email: 'a@food.example.test' }], c.id, 'email_differs'])
+  }
+})
+
 test('只對到已結案的案件：直接開新案（INT-09）', () => {
   for (const status of ['已成交', '未成交結案']) {
     const m = mail(['範例食品'], '陳測試', 'chen@food.example.test')

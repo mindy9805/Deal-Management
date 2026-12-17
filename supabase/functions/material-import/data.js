@@ -82,8 +82,9 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
 
         // 讀檔、認人與歸戶要用的公司資料：網域、同事姓名（歸戶只看在職的，INT-06）、基準日（CORE-05，從設定資料表讀，不寫死）
         async profile() {
-          const [clients, people, settings] = await Promise.all([rest(`clients?select=code,name,domain&code=eq.${enc(code)}`), rest(`people?select=name,active&${mine}`), rest('system_settings?select=base_date&id=eq.1')])
-          return { ...clients[0], staff: people.map((p) => p.name), activeStaff: people.filter((p) => p.active).map((p) => p.name), baseDate: settings[0].base_date }
+          const [clients, people, settings, legacy] = await Promise.all([rest(`clients?select=code,name,domain,has_legacy_cases&code=eq.${enc(code)}`), rest(`people?select=name,active&${mine}`), rest('system_settings?select=base_date&id=eq.1'), rest(`cases?select=id&${mine}&is_imported=is.true&limit=1`)])
+          // awaitingLegacy：既有案件還沒匯入，先不能歸戶（INT-05）
+          return { ...clients[0], awaitingLegacy: clients[0].has_legacy_cases && !legacy.length, staff: people.map((p) => p.name), activeStaff: people.filter((p) => p.active).map((p) => p.name), baseDate: settings[0].base_date }
         },
 
         // 同一家同時只有一個在處理：拿到回代號，有人在處理回 null

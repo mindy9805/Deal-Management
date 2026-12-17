@@ -213,3 +213,46 @@ test('別家看不到素材，也不能直接下載檔案（PERM-02、NFR-05、I
     assert.ok(res.status >= 400, who)
   }
 })
+
+test('兩家上傳同一個檔案：各存各的，路徑用公司代碼開頭，不會互相蓋掉（PERM-02、NFR-05）', async () => {
+  const rows = await admin('materials?select=client_code,sha256,storage_path&storage_path=not.is.null')
+  assert.ok(rows.every((m) => m.storage_path.startsWith(`${m.client_code}/`)))
+  assert.equal(new Set(rows.map((m) => m.storage_path)).size, rows.length)
+  const shared = new Set(rows.filter((m) => m.client_code === 'T1').map((m) => m.sha256))
+  assert.ok(rows.some((m) => m.client_code === 'T2' && shared.has(m.sha256)), '前面的測試讓 T1、T2 上傳過相同的檔案')
+})
+
+const patch = (path, body) => http(`/rest/v1/${path}`, { key: ADMIN, method: 'PATCH', body })
+
+test('既有案件還沒匯入：素材照讀，但不歸戶、不開新案；匯入後接著做（INT-05、STG-05）', async (t) => {
+  if (!hasAi) return t.skip(`AI 不能用：${whyNot}`)
+  await patch('clients?code=eq.T3', { has_legacy_cases: true })
+  const b = await start('t3-sales', 1)
+  await send('t3-sales', b, '筆記_三號_1007.txt', '10/7 樣本文具有限公司 高測試 來電\n想詢價')
+  assert.deepEqual([(await runAll('t3-sales', { batch_id: b })).at(-1).stop, await cases('t3-sales')], ['legacy', []])
+  assert.deepEqual((await materials('t3-sales')).map((m) => [m.status, m.assign_status]), [['identified', null]])
+  await patch('clients?code=eq.T3', { has_legacy_cases: false })
+  await runAll('t3-sales')
+  assert.deepEqual((await cases('t3-sales')).map((c) => c.case_no), ['T3-2610-001'])
+})
+
+test('很多人同時按：編號不重複、不跳號；同一份素材只有一個人成功（INV-6、PERM-02）', async () => {
+  const batch = await start('t3-sales', 1)
+  const [first] = await cases('t3-sales')
+  const { data: rows } = await http('/rest/v1/materials', { key: ADMIN, headers: { Prefer: 'return=representation' }, body: Array.from({ length: 12 }, (_, i) => (
+    { client_code: 'T3', batch_id: batch, kind: 'note', file_name: `同時_${i}.txt`, sha256: `same-time-${i}`, status: 'identified', assign_status: 'pending', material_date: '2026-10-08', identity: {}, content: { text: 'x' } })) })
+  assert.equal(rows.length, 12)
+  const press = (id, i) => http('/rest/v1/rpc/resolve_material', { token: token['t3-sales'], body: { p_material_id: id, p_choice: 'new', p_customer_name: `同時公司${i}`, p_contact_name: '高測試' } })
+  const opened = await Promise.all(rows.slice(0, 10).map((m, i) => press(m.id, i)))
+  const numbers = opened.map((r) => r.data.case_no).sort()
+  assert.deepEqual(numbers, Array.from({ length: 10 }, (_, i) => `T3-2610-${String(i + (first ? 2 : 1)).padStart(3, '0')}`))
+  const before = (await cases('t3-sales')).length
+  const same = await Promise.all(Array.from({ length: 6 }, () => press(rows[10].id, 99)))
+  assert.equal(same.filter((r) => r.status === 200).length, 1)
+  assert.equal((await cases('t3-sales')).length, before + 1)
+  // 自動歸戶和業務指定同時進行：不會開出重複的案件
+  await patch(`materials?id=eq.${rows[11].id}`, { assign_status: null, content: { text: 'x', author: '三號' }, identity: { companies: ['樣本園藝有限公司'], contact: '高測試', email: null, email_ambiguous: false } })
+  await Promise.all([fn('t3-sales', 'run', {}), fn('t3-sales', 'run', {})])
+  await runAll('t3-sales')
+  assert.equal((await cases('t3-sales')).filter((c) => c.customer_name === '樣本園藝有限公司').length, 1)
+})
