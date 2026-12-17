@@ -1,10 +1,72 @@
-// W02 進件匣（負責：Mindy）。步驟 1-b 先放空頁面，內容由負責人在之後的步驟做。
+// W02 進件匣（負責：Mindy）。步驟 2 里程碑 2-a、2-b：上傳、處理進度、處理結果、待指定歸戶、已略過、處理失敗
+// （INT-01～INT-06、INT-08、INT-11、TECH-03）。可疑信、回信紀錄之後開放（SEC-01、EXT-01）。
+import { useState } from 'react'
+import Button from '../components/Button.jsx'
 import PageFrame from '../components/PageFrame.jsx'
+import Tabs from '../components/Tabs.jsx'
+import AssignDialog from '../features/intake/AssignDialog.jsx'
+import { useIntake } from '../features/intake/data.js'
+import MaterialTable from '../features/intake/MaterialTable.jsx'
+import UploadPanel from '../features/intake/UploadPanel.jsx'
+import { batchProgress, caseCounts, isUnfinished, tabOf } from '../features/intake/view-core.js'
+import { Loading, Notice } from '../features/settings/ui.jsx'
+import { useSession } from '../lib/session.js'
+
+function Inbox({ client }) {
+  const { rows, cases, error, loading, assign, busy, problem, summary, upload, resume, retry } = useIntake(client.code)
+  const [tab, setTab] = useState('result')
+  const [assigning, setAssigning] = useState(null) // 正在指定歸戶的那一份
+  if (loading) return <Loading />
+  if (error) return <Notice kind="danger" label="讀取失敗">{error}</Notice>
+
+  const of = (key) => rows.filter((m) => tabOf(m) === key)
+  const tabs = {
+    result: { caption: '處理結果', rows: rows.filter((m) => m.status !== 'failed'), empty: '還沒有素材，先從上面上傳' },
+    assign: { caption: '待指定歸戶', rows: of('assign'), empty: '沒有等你指定的素材' },
+    skipped: { caption: '已略過', rows: of('skipped'), empty: '沒有略過的素材' },
+    failed: { caption: '處理失敗', rows: of('failed'), empty: '沒有處理失敗的素材' },
+  }
+  const count = (key) => ({ key, label: `${tabs[key].caption}（${tabs[key].rows.length}）` })
+  const target = rows.find((m) => m.id === assigning)
+  const items = [
+    count('result'),
+    count('assign'),
+    { key: 'suspicious', label: '可疑信', disabled: true },
+    count('skipped'),
+    count('failed'),
+    { key: 'replies', label: '回信紀錄', disabled: true },
+  ].map((t) => ({ ...t, selected: t.key === tab }))
+
+  return (
+    <div className="app-stack">
+      <UploadPanel clientName={client.name} progress={batchProgress(rows)} busy={busy} unfinished={rows.filter(isUnfinished).length} onFiles={upload} onResume={resume} />
+      {problem && <Notice kind="warning" label="先停在這裡">{problem}</Notice>}
+      {summary && (
+        <Notice kind={summary.details.length ? 'info' : 'success'} label="上傳結果">
+          {summary.text}
+          {summary.details.map((d) => <span key={d}><br />{d}</span>)}
+        </Notice>
+      )}
+      <Tabs items={items} onSelect={setTab} />
+      <p className="app-sm app-muted">{caseCounts(cases)}；新案由業務主管指派負責業務</p>
+      {tab === 'assign' && tabs.assign.rows.length > 0 && (
+        <div className="app-row">
+          <Button disabled={Boolean(busy)} onClick={resume}>重新比對</Button>
+          <span className="app-sm app-muted">同一家客戶的不同寫法，先請業務主管在「設定」的「公司別名」補上，再按重新比對</span>
+        </div>
+      )}
+      <MaterialTable {...tabs[tab]} all={rows} cases={cases} busy={busy} onRetry={retry} onAssign={setAssigning} />
+      {target && <AssignDialog key={target.id} material={target} cases={cases} onAssign={assign} onClose={() => setAssigning(null)} />}
+    </div>
+  )
+}
 
 export default function W02InboxPage() {
+  const { client } = useSession()
+  // key：切換成別家公司時整頁重來，不會留著上一家的資料或繼續處理上一家（PERM-02）
   return (
     <PageFrame page="w02" title="進件匣">
-      <p className="app-muted">尚未製作</p>
+      {client && <Inbox key={client.code} client={client} />}
     </PageFrame>
   )
 }
