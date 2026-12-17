@@ -221,6 +221,31 @@ test('試算參數缺必要代碼、不是數字、或毛利率參數達 1 → �
   assert.deepEqual(r.error.problems.map(({ code, row }) => [code, row]), [['target_margin', 3], ['min_margin', 4]])
 })
 
+test('試算參數範圍不合理 → 算不出來，指出參數與列號（CALC-02、CALC-09；Q-070-1 選 A）', () => {
+  const withParams = (patch) => {
+    const c = config()
+    c.params = c.params.map((p, i) => ({ ...p, row: i + 2, value: patch[p.code] ?? p.value }))
+    return c
+  }
+  // 管理費率、目標毛利率、最低毛利率小於 0
+  for (const [code, row] of [['mgmt_rate', 2], ['target_margin', 3], ['min_margin', 4]]) {
+    const r = runCalc({ content: withParams({ [code]: '-0.1' }), fieldValues: values() })
+    assertFailedWithoutAmounts(r)
+    assert.deepEqual([r.error.sheet, r.error.row, r.error.code], ['試算參數', row, code])
+    assert.match(r.error.reason, new RegExp(code))
+  }
+  // 最低毛利率大於目標毛利率 → 底價會高過建議報價
+  const r = runCalc({ content: withParams({ min_margin: '0.4' }), fieldValues: values() })
+  assertFailedWithoutAmounts(r)
+  assert.deepEqual([r.error.sheet, r.error.row, r.error.code], ['試算參數', 4, 'min_margin'])
+  assert.match(r.error.reason, /target_margin/)
+  // 邊界：0、最低＝目標都可以算；管理費率不設上限（PRD 沒寫，真設定檔是 0.12 一類的值）
+  assert.equal(runCalc({ content: withParams({ mgmt_rate: '0', min_margin: '0' }), fieldValues: values() }).ok, true)
+  const same = runCalc({ content: withParams({ min_margin: '0.3' }), fieldValues: values() })
+  assert.equal(same.ok, true)
+  assert.equal(same.floor_price, same.suggested_price)
+})
+
 test('單一計價項目超出可精確表示的金額，仍指出分頁與列號（CALC-03、CALC-09）', () => {
   const c = config()
   c.items[0].formula = '9007199254740992'

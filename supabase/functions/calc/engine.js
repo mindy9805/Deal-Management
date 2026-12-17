@@ -122,6 +122,17 @@ function calculate(content, fieldValues, manualItems) {
   for (const code of REQUIRED_PARAMS) {
     if (!params.some((p) => p.code === code)) problems.push({ sheet: '試算參數', row: null, code, reason: `試算參數缺少「${code}」（CALC-02 需要）` })
   }
+  // CALC-02、CALC-09（Q-070-1 選 A）：費率與毛利率不能小於 0；最低毛利率不能大於目標毛利率，否則底價會高過建議報價。
+  const paramRow = (code) => params.find((p) => p.code === code)
+  for (const code of REQUIRED_PARAMS) {
+    if (paramValue[code] && cmp(paramValue[code], fromInt(0)) < 0) {
+      problems.push({ sheet: '試算參數', row: paramRow(code)?.row ?? null, code, reason: `試算參數「${code}」不能小於 0` })
+    }
+  }
+  const { target_margin: target, min_margin: minimum } = paramValue
+  if (target && minimum && cmp(minimum, fromInt(0)) >= 0 && cmp(minimum, target) > 0) {
+    problems.push({ sheet: '試算參數', row: paramRow('min_margin')?.row ?? null, code: 'min_margin', reason: '試算參數「min_margin」不能大於「target_margin」，否則公司底價會高過建議報價' })
+  }
   if (problems.length) {
     // 原因逐項寫出是哪個欄位或參數、哪裡不對，給 W06 直接顯示（CALC-09）
     const reason = problems
