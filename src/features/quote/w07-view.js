@@ -32,6 +32,7 @@ export function buildW07({ body, busy = false }) {
   const canAct = body.can_act === true
   const document = body.document
   const docOk = document?.ok === true
+  const imported = document?.imported === true // STG-05、設計 R-13：匯入的舊報價沒有預覽，不是錯誤
   const mail = body.mail
   const levelLabel = LEVEL_LABEL[quote.approval_level] ?? null
 
@@ -41,7 +42,7 @@ export function buildW07({ body, busy = false }) {
     : { state: body.scan.ok ? 'ok' : 'fail', items: body.scan.items.map((p) => p.message) }
   const scanOk = scan.state === 'ok'
 
-  const documentError = docOk ? null : [
+  const documentError = docOk || imported ? null : [
     document?.error?.reason ?? '報價資料產生不了',
     document?.error?.sheet ? `（${document.error.sheet}${document.error.row ? `第 ${document.error.row} 列` : ''}）` : '',
   ].join('')
@@ -105,6 +106,7 @@ export function buildW07({ body, busy = false }) {
     steps,
     document,
     documentError,
+    imported,
     scan,
     submit,
     send,

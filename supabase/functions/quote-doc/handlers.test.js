@@ -40,13 +40,15 @@ function fixture({ role = 'sales', person = 'owner', quote = {} } = {}) {
       lockedAt: '2026-10-14T02:00:00+00:00',
     },
     baseDate: '2026-10-14',
+    reads: [], // 讀過哪些版本的來源資料（R-13：匯入的舊報價不該讀）
   }
   const calls = []
   const db = {
     whoami: async () => state.who,
     readCase: async (token, caseNo, clientCode) => (caseNo === state.case.case_no && clientCode === state.case.client_code ? state.case : null),
     readQuotes: async () => state.quotes,
-    readSources: async (token, caseRow, q) => ({ ...state.sources, baseDate: state.baseDate, quoteId: q.id }),
+    readSources: async (token, caseRow, q) => { state.reads.push(q.id); return { ...state.sources, baseDate: state.baseDate, quoteId: q.id } },
+    readOwner: async () => state.sources.owner,
     prepare: async (token, quoteId) => {
       calls.push(['prepare', quoteId])
       Object.assign(state.quotes.find((q) => q.id === quoteId), { quote_no: 'Q-T1-261014-01', quote_date: '2026-10-14', valid_until: '2026-11-13' })
@@ -125,6 +127,96 @@ test('view：業務主管與總經理也能看（W07 唯讀），可以指定版
   assert.equal(r.status, 200)
   assert.equal(r.body.quote.id, 'q1')
   assert.equal((await run(db, { action: 'view', case_no: 'T1-001', quote_id: 'nope' })).status, 404)
+})
+
+// 設計 R-13、AC-11（STG-05）：匯入的舊報價沒有試算結果與產業設定，不組預覽，不是錯誤
+function importedFixture(over = {}) {
+  const f = fixture(over)
+  f.state.case.is_imported = true
+  f.state.case.industry_config_id = null
+  f.state.quotes = [
+    { id: 'q1', version_no: 1, status: 'sent', price_net: 50000, tax: null, gross: null, quote_no: 'Q-T1-260916-01', quote_date: '2026-09-16',
+      valid_until: null, sent_on: '2026-09-16', calc_result_id: null, summary: null, files: null, is_imported: true },
+  ]
+  return f
+}
+
+test('view：匯入的舊報價（沒有試算結果）不組預覽、不當成錯誤；負責業務從案件讀（STG-05、R-13、AC-11）', async () => {
+  const { db, state, mailCalls } = importedFixture()
+  const r = await run(db, { action: 'view', case_no: 'T1-001' })
+  assert.equal(r.status, 200)
+  assert.equal(r.body.ok, true)
+  assert.deepEqual(r.body.document, { ok: false, imported: true })
+  assert.equal(r.body.case.owner_name, '範例業務')
+  assert.equal(r.body.quote.quote_no, 'Q-T1-260916-01')
+  assert.equal(r.body.quote.sent_on, '2026-09-16')
+  assert.equal(r.body.scan, null)
+  assert.equal(r.body.mail, null)
+  assert.deepEqual(state.reads, [], '不讀試算與產業設定')
+  assert.deepEqual(mailCalls, [], '不跑寄前掃描、不呼叫寄信出口')
+  assert.ok(!JSON.stringify(r.body).includes('tax_label'), '沒有報價資料')
+})
+
+test('view：匯入的舊報價，can_act 照舊只看是不是負責業務；主管、總經理一樣能看（PERM-03）', async () => {
+  const owner = await run(importedFixture().db, { action: 'view', case_no: 'T1-001' })
+  assert.equal(owner.body.can_act, true)
+  const gm = await run(importedFixture({ role: 'gm', person: 'boss' }).db, { action: 'view', case_no: 'T1-001' })
+  assert.equal(gm.status, 200)
+  assert.equal(gm.body.can_act, false)
+  assert.deepEqual(gm.body.document, { ok: false, imported: true })
+})
+
+test('view：匯入案件的舊報價被改價取代（已取代）後，仍然不組預覽（R-13）', async () => {
+  const { db, state } = importedFixture()
+  state.quotes[0].status = 'superseded'
+  const r = await run(db, { action: 'view', case_no: 'T1-001' })
+  assert.deepEqual(r.body.document, { ok: false, imported: true })
+})
+
+test('view：匯入案件改價開的新版本有試算結果，照舊組預覽（R-13：只有「匯入而且沒有試算結果」才跳過）', async () => {
+  const { db, state } = importedFixture()
+  state.quotes.unshift({ id: 'q2', version_no: 2, status: 'approved', price_net: 2000, tax: 100, gross: 2100, quote_no: null, quote_date: null,
+    valid_until: null, sent_on: null, calc_result_id: 'calc-1', summary: {}, files: null, is_imported: false })
+  const r = await run(db, { action: 'view', case_no: 'T1-001' })
+  assert.equal(r.body.quote.id, 'q2')
+  assert.equal(r.body.document.ok, true)
+  const old = await run(db, { action: 'view', case_no: 'T1-001', quote_id: 'q1' })
+  assert.deepEqual(old.body.document, { ok: false, imported: true })
+})
+
+test('view：匯入案件沒有試算就改價開的新版本（不是匯入、也沒有試算結果）照舊組預覽，不能當成匯入（R-13：判斷要兩個條件都符合）', async () => {
+  const { db, state } = importedFixture()
+  state.quotes.unshift({ id: 'q2', version_no: 2, status: 'draft', price_net: 2000, tax: 100, gross: 2100, quote_no: null, quote_date: null,
+    valid_until: null, sent_on: null, calc_result_id: null, summary: { base: 'imported' }, files: null, is_imported: false })
+  state.sources.calc = null
+  state.sources.config = null // 這案件沒有產業設定：真的組不出來時，要照實顯示原因，不能被「匯入」蓋掉
+  const r = await run(db, { action: 'view', case_no: 'T1-001' })
+  assert.equal(r.body.quote.id, 'q2')
+  assert.notEqual(r.body.document.imported, true)
+  assert.equal(r.body.document.ok, false)
+  assert.match(r.body.document.error.reason, /產業設定/)
+  assert.deepEqual(state.reads, ['q2'], '照舊讀來源資料')
+})
+
+test('view：匯入的舊報價，案件還沒有負責業務時 owner_name 是 null，不出錯（FUP-02）', async () => {
+  const { db, state } = importedFixture()
+  state.case.owner_person_id = null
+  state.sources.owner = null
+  const r = await run(db, { action: 'view', case_no: 'T1-001' })
+  assert.equal(r.status, 200)
+  assert.equal(r.body.case.owner_name, null)
+})
+
+test('資料層：readOwner 用呼叫者的權杖讀負責業務，沒有負責業務就不查（PERM-02）', async () => {
+  const seen = []
+  const fetcher = async (u, init) => { seen.push([String(u), init.headers.Authorization]); return new Response(JSON.stringify([{ name: '範例業務', email: 'sales@example.com' }]), { status: 200 }) }
+  const data = createQuoteData({ url: 'https://x.test', anonKey: 'anon', serviceKey: 'svc', fetcher })
+  assert.deepEqual(await data.readOwner('tok', { owner_person_id: 'owner' }), { name: '範例業務', email: 'sales@example.com' })
+  assert.equal(seen.length, 1)
+  assert.match(seen[0][0], /\/rest\/v1\/people\?/)
+  assert.equal(seen[0][1], 'Bearer tok')
+  assert.equal(await data.readOwner('tok', { owner_person_id: null }), null)
+  assert.equal(seen.length, 1, '沒有負責業務就不呼叫資料庫')
 })
 
 test('view：報價資料產生不了時照樣回應，附上原因與列號（R-3）', async () => {

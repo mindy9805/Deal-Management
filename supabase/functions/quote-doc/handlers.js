@@ -122,7 +122,26 @@ const mailPreviewOf = (p) => (p ? {
   ok: p.ok, code: p.code ?? null, message: p.message ?? null, to: p.to ?? [], cc: p.cc ?? [], subject: p.subject ?? null, text: p.text ?? null, sentOn: p.sentOn ?? null,
 } : null)
 
+// STG-05、設計 R-13：匯入的舊報價（匯入、而且沒有試算結果）只有單號、日期與未稅金額，沒有項目明細也沒有產業設定，
+// 組不出報價單預覽，也不需要：不是錯誤。匯入案件之後改價開的新版本有試算結果，不算。
+const isImportedOnly = (quote) => quote.is_imported === true && !quote.calc_result_id
+
+async function viewImported({ db, token, who, caseRow }, quotes, quote) {
+  const owner = await db.readOwner(token, caseRow)
+  return response(200, {
+    ok: true,
+    case: { case_no: caseRow.case_no, customer_name: caseRow.customer_name ?? null, stage: caseRow.stage ?? null, owner_name: owner?.name ?? null },
+    can_act: isOwner(who, caseRow), // 照舊：是不是負責業務（PERM-03）；匯入的舊報價已寄出，沒有送核、寄出可做，所以不跑掃描、不預覽報價信
+    quote: versionOf(quote),
+    versions: quotes.map(versionOf),
+    document: { ok: false, imported: true },
+    scan: null,
+    mail: null,
+  })
+}
+
 async function view({ db, token, who, caseRow, mail }, quotes, quote) {
+  if (isImportedOnly(quote)) return viewImported({ db, token, who, caseRow }, quotes, quote)
   const { document } = await documentOf(db, token, caseRow, quote)
   const canAct = isOwner(who, caseRow)
   const scan = canAct ? await scanOf({ token, mail }, quote, document) : null

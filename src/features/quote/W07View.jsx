@@ -235,40 +235,50 @@ export default function W07View({ view, busy = false, message = null, onSubmit, 
       </ol>
 
       <div className="app-grid-main-side">
-        <section className="app-stack-sm" aria-label="報價單預覽" data-rule="TECH-02、QUOTE-06">
-          <div className="app-row-between">
-            <Tabs
-              items={[
-                { key: 'docx', label: 'docx 版面', selected: tab === 'docx' },
-                { key: 'pdf', label: 'PDF 版面', selected: tab === 'pdf' },
-              ]}
-              onSelect={setTab}
-            />
-            <div className="app-row">
-              <Button disabled={busy || !document.ok} onClick={() => onDownload('docx')}>
-                下載 docx
-              </Button>
-              <Button disabled={busy || !document.ok} onClick={() => onDownload('pdf')}>
-                下載 PDF
-              </Button>
+        <section className="app-stack-sm" aria-label="報價單預覽" data-rule="TECH-02、QUOTE-06、STG-05">
+          {view.imported ? (
+            // STG-05、設計 R-13：匯入的舊報價只有單號、日期與未稅金額，沒有項目明細，不產生預覽；這不是錯誤
+            <div className="cd-notice" role="status">
+              <StatusTag kind="info">匯入的報價</StatusTag>
+              <p>這一版是照案件追蹤表匯入的舊報價，沒有項目明細，不產生報價單預覽，也沒有檔案可以下載。</p>
             </div>
-          </div>
-          {document.ok ? (
-            <QuotePreview data={document.data} />
           ) : (
-            <div className="cd-notice cd-notice-warning" role="alert">
-              <StatusTag kind="danger">報價資料產生不了</StatusTag>
-              <p>{view.documentError}</p>
-            </div>
+            <>
+              <div className="app-row-between">
+                <Tabs
+                  items={[
+                    { key: 'docx', label: 'docx 版面', selected: tab === 'docx' },
+                    { key: 'pdf', label: 'PDF 版面', selected: tab === 'pdf' },
+                  ]}
+                  onSelect={setTab}
+                />
+                <div className="app-row">
+                  <Button disabled={busy || !document.ok} onClick={() => onDownload('docx')}>
+                    下載 docx
+                  </Button>
+                  <Button disabled={busy || !document.ok} onClick={() => onDownload('pdf')}>
+                    下載 PDF
+                  </Button>
+                </div>
+              </div>
+              {document.ok ? (
+                <QuotePreview data={document.data} />
+              ) : (
+                <div className="cd-notice cd-notice-warning" role="alert">
+                  <StatusTag kind="danger">報價資料產生不了</StatusTag>
+                  <p>{view.documentError}</p>
+                </div>
+              )}
+              <p className="app-sm app-muted" data-rule="QUOTE-01、TECH-02">
+                不列單項金額。目前顯示的是 {fileKind === 'pdf' ? 'PDF' : 'docx'} 的內容預覽，兩種檔案內容相同；實際版面請下載檔案檢查。
+                {view.downloads.stored ? '已寄出：下載的是寄出時存檔的檔案。' : '寄出前下載的是當場產生的預覽檔，單號寫「寄出時產生」。'}
+              </p>
+            </>
           )}
-          <p className="app-sm app-muted" data-rule="QUOTE-01、TECH-02">
-            不列單項金額。目前顯示的是 {fileKind === 'pdf' ? 'PDF' : 'docx'} 的內容預覽，兩種檔案內容相同；實際版面請下載檔案檢查。
-            {view.downloads.stored ? '已寄出：下載的是寄出時存檔的檔案。' : '寄出前下載的是當場產生的預覽檔，單號寫「寄出時產生」。'}
-          </p>
         </section>
 
         <div className="app-stack">
-          <ScanCard scan={view.scan} />
+          {!view.imported && <ScanCard scan={view.scan} />}
 
           {view.sent && (
             <section className="cd-card app-stack-sm" aria-labelledby="w07-sent" data-rule="QUOTE-03、QUOTE-05、QUOTE-06、STG-01">

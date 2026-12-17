@@ -160,3 +160,22 @@ test('版本紀錄：新的在前，狀態有標籤，寄出的列單號與寄�
   ])
   assert.deepEqual(v.versions.map((r) => r.status_kind), ['success', 'info', 'neutral'])
 })
+
+// 設計 R-13、AC-11（STG-05）：匯入的舊報價沒有預覽，畫面不顯示錯誤，負責業務照後端給的名字
+test('匯入的舊報價：沒有錯誤文字、標明是匯入、已寄出的資訊與負責業務照常顯示（STG-05、R-13、AC-11）', () => {
+  const sentQuote = { quote_no: 'Q-T1-260916-01', quote_date: '2026-09-16', sent_on: '2026-09-16', version_no: 1 }
+  const v = buildW07({ body: body({ status: 'sent', quote: sentQuote, document: { ok: false, imported: true }, scan: null, mail: null, versions: [version({ id: 'q2', status: 'sent', ...sentQuote })] }) })
+  assert.equal(v.imported, true)
+  assert.equal(v.documentError, null)
+  assert.equal(v.head.owner_name, '範例業務')
+  assert.equal(v.head.quote_no, 'Q-T1-260916-01')
+  assert.equal(v.sent.sent_on, '2026-09-16')
+  assert.equal(v.send.show, false)
+  assert.equal(v.scan.state, 'hidden', '沒有掃描結果就不顯示掃描')
+})
+
+test('一般報價資料產生不了：仍然顯示錯誤原因，不當成匯入（R-3）', () => {
+  const v = buildW07({ body: body({ document: { ok: false, error: { reason: '找不到這一版用的產業設定，無法產生報價單' } } }) })
+  assert.equal(v.imported, false)
+  assert.match(v.documentError, /產業設定/)
+})

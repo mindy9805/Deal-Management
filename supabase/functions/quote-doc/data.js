@@ -50,6 +50,11 @@ export function createQuoteData({ url, anonKey, serviceKey, fetcher = fetch }) {
       },
     }),
 
+    // 負責業務（只讀名字與信箱）。匯入的舊報價不組預覽時，W07 還是要顯示負責業務（設計 R-13；用呼叫者的權杖，PERM-02）
+    readOwner: (token, caseRow) => (caseRow.owner_person_id
+      ? one('people', token, { select: 'name,email', id: 'eq.' + caseRow.owner_person_id })
+      : null),
+
     // 一版報價的四筆來源資料（設計 R-5），加上公司名稱、負責業務、核准完成時間與基準日
     async readSources(token, caseRow, quote) {
       const scope = { client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id }
