@@ -263,3 +263,41 @@ export function importedBasisOf({ price, margin, minMargin }) {
     suggested_price: price,
   }
 }
+
+// 核准層級（APV-02～APV-04；設計 R-11）：毛利率（未四捨五入）低於門檻，或含稅 ≥ 金額門檻 → 業務主管＋總經理；否則只需業務主管。
+// 門檻讀這家公司的 approval_thresholds（總經理在 W10 維護，PRD 0.2），不寫死、缺了也不補預設值。
+// 計價項目已含合約月數的產業，含稅就是整約總價，直接比、不再相乘（APV-03）。
+// 低於公司底價和低於毛利率門檻是兩回事：只顯示提示，不改層級（APV-04）。
+const LEVEL_LABEL = Object.freeze({ manager: '只需業務主管', manager_gm: '業務主管＋總經理' })
+const amountText = (n) => n.toLocaleString('en-US')
+
+export function levelOf({ price, costPlusMgmt, floorPrice = null, thresholds }) {
+  const marginMin = String(thresholds?.margin_min ?? '').trim()
+  const grossLimit = thresholds?.gross_limit
+  // 最多 20 位小數：資料庫存的毛利率截到 20 位，送核時資料庫用它再比一次，位數更多兩邊可能判得不一樣
+  if (!/^\d+(\.\d{1,20})?$/.test(marginMin) || cmp(fromText(marginMin), ONE) > 0
+    || !Number.isSafeInteger(grossLimit) || grossLimit <= 0) {
+    throw new CalcError('核准門檻設定不正確，請總經理到 W10 確認')
+  }
+  const priced = priceAt({ price, costPlusMgmt })
+  const minimum = fromText(marginMin)
+  // 用分數比，不用四捨五入或截位後的值（APV-02）
+  const margin = div(sub(fromInt(price), fromInt(costPlusMgmt)), fromInt(price))
+  const marginLow = cmp(margin, minimum) < 0
+  const grossHigh = priced.gross >= grossLimit
+  const level = marginLow || grossHigh ? 'manager_gm' : 'manager'
+
+  const minimumPct = toDisplay(mul(minimum, HUNDRED))
+  // 低於門檻、四捨五入後卻顯示成門檻的數字（例：14.9998…% 顯示成 15.00%）→ 改寫未四捨五入的前幾位，避免「15.00% 低於 15%」
+  const shown = marginLow && cmp(fromText(priced.margin_pct_2dp), mul(minimum, HUNDRED)) >= 0
+    ? `${toTruncated(mul(margin, HUNDRED), 4)}…%（未四捨五入）`
+    : `${priced.margin_pct_2dp}% `
+  const reasons = [
+    `毛利率 ${shown}${marginLow ? '低於' : '不低於'}門檻 ${minimumPct}%；` +
+    `含稅 ${amountText(priced.gross)} ${grossHigh ? '達' : '未達'} ${amountText(grossLimit)} → ${LEVEL_LABEL[level]}`,
+  ]
+  if (level === 'manager' && Number.isSafeInteger(floorPrice) && price < floorPrice) {
+    reasons.push('低於公司底價不等於低於毛利率門檻')
+  }
+  return { level, label: LEVEL_LABEL[level], reasons, thresholds: { margin_min: marginMin, gross_limit: grossLimit } }
+}
