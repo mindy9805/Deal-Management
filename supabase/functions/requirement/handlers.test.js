@@ -123,6 +123,56 @@ test('整理：讀素材 → AI 只抄句子 → 規則換算判定 → 存新�
   assert.match(c.p_input_hash, /^[0-9a-f]{64}$/)
 })
 
+test('3-e：素材標為可疑 → 整理出的欄位標「來源：可疑信」，值與判定照常，衝突的採用值出處也標（SEC-02、R-10、AC-13）', async () => {
+  const db = makeDb({ materials: [{ ...note('m1', TEXT_A), kind: 'email', suspicious: true }, note('m2', TEXT_B, '2026-10-09')] })
+  const r = await build(db, makeProvider())
+  assert.equal(r.body.lead_status, 'lead', '可疑信的需求資料照用，判定不變')
+  const req = db.state.calls[0].p_requirement
+  assert.equal(req.field_values.shop.suspicious_source, true)
+  assert.equal(req.field_values.shop.value, '甲花店')
+  assert.equal(req.field_values.money.value, 50000, '信的順位較高：可疑信的預算蓋掉較新的筆記')
+  assert.equal(req.field_values.money.suspicious_source, true)
+  const row = req.conflicts.find((c) => c.field_code === 'money')
+  assert.equal(row.adopted.source.suspicious, true)
+  assert.equal(row.candidates[0].source.suspicious, undefined)
+})
+
+test('3-e：沒有可疑信時，存進資料庫的內容裡沒有可疑的痕跡；指紋和素材沒有 suspicious 欄位時一樣（NFR-01、INV-6）', async () => {
+  const hashOf = async (materials) => {
+    const db = makeDb({ materials })
+    await build(db, makeProvider())
+    return db.state.calls[0]
+  }
+  const plain = await hashOf([note('m1', TEXT_A)])
+  const noField = await hashOf([(({ suspicious: _s, ...rest }) => rest)(note('m1', TEXT_A))])
+  assert.equal(plain.p_input_hash, noField.p_input_hash, '舊素材沒有這欄，已確認的需求單不會因為這次改動被鎖回去')
+  assert.equal(JSON.stringify(plain.p_requirement).includes('"suspicious":true'), false)
+  assert.equal(Object.values(plain.p_requirement.field_values).some((f) => f.suspicious_source), false)
+})
+
+test('3-e：素材後來被標成可疑（步驟 8）→ 指紋不同，重新整理會產生新版本、回到待確認，讓業務看到標記（SEC-02、R-9）', async () => {
+  const db = makeDb()
+  const provider = makeProvider()
+  await build(db, provider)
+  db.state.materials = [{ ...db.state.materials[0], suspicious: true }]
+  const again = await build(db, provider)
+  assert.equal(again.body.created, true)
+  assert.equal(again.body.version_no, 2)
+  assert.equal(db.state.versions[1].field_values.shop.suspicious_source, true)
+})
+
+test('3-e：業務改了來自可疑信的欄位 → 那一欄是業務自己填的，不再標可疑；沒改的欄位照標（SEC-02）', async () => {
+  const db = makeDb({ materials: [{ ...note('m1', TEXT_A), suspicious: true }] })
+  const provider = makeProvider()
+  await build(db, provider)
+  const r = await call(db, provider, { action: 'save', case_no: 'RA-2610-001', version_no: 1, changes: [{ field_code: 'money', value_text: '六萬' }] })
+  assert.equal(r.status, 200)
+  const f = db.state.versions.at(-1).field_values
+  assert.equal(f.money.basis, 'manual')
+  assert.equal(f.money.suspicious_source, false)
+  assert.equal(f.shop.suspicious_source, true)
+})
+
 test('同樣的素材與設定再整理一次：不呼叫 AI、不產生新版本（AC-8、NFR-01、INV-6）', async () => {
   const db = makeDb()
   const provider = makeProvider()

@@ -36,7 +36,7 @@ async function sha256(text) {
 // 故意不含提示詞版本與模型：換了提示詞不會讓已確認的需求單被鎖回去；要換內容靠新素材或手動修改
 export function inputHash({ materials, config, manual }) {
   const body = {
-    materials: [...materials].sort((a, b) => cmp(a.id, b.id)).map((m) => ({ id: m.id, kind: m.kind, date: m.material_date, content: m.content })),
+    materials: [...materials].sort((a, b) => cmp(a.id, b.id)).map((m) => ({ id: m.id, kind: m.kind, date: m.material_date, content: m.content, ...(m.suspicious === true ? { suspicious: true } : {}) })), // 只有可疑時才放：舊素材的指紋不變，已確認的需求單不會被鎖回去；素材後來被標可疑則指紋不同，要重新確認（SEC-02、R-9）
     config: config.id,
     manual: Object.fromEntries(Object.entries(manual).map(([k, f]) => [k, { value: f.value, raw: f.raw, approx: f.approx }])),
   }
@@ -80,7 +80,8 @@ async function build({ db, provider }, token, { who, caseRow }) {
   if (!config?.content) return problem(409, '找不到這家公司生效的設定檔，請總經理到 W10 確認')
 
   const ai = createAi({ cache: db.aiCache(caseRow.client_code), provider })
-  const sources = materials.map((m) => ({ id: m.id, kind: m.kind, file_name: m.file_name, date: m.material_date, content: m.content }))
+  // suspicious 只給規則程式標記出處（SEC-02）；不交給 AI，AI 的問題與快取不變（SEC-01、NFR-01）
+  const sources = materials.map((m) => ({ id: m.id, kind: m.kind, file_name: m.file_name, date: m.material_date, content: m.content, suspicious: m.suspicious === true }))
   const extracted = await buildCase({ ai, clientCode: caseRow.client_code, content: config.content, materials: sources })
   // AC-11：少了一份素材的需求單看起來會像完整的，比沒有更危險，所以整案不產生新版本
   if (!extracted.ok) return aiFailure(extracted.failed)

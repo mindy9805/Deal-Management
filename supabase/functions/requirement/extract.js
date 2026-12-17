@@ -180,7 +180,7 @@ export async function extractCase({ ai, clientCode, content, materials }) {
       }
     }
     if (result) {
-      done.push({ id: material.id, kind: material.kind, file_name: material.file_name, date: material.date, candidates: result.candidates })
+      done.push({ id: material.id, kind: material.kind, file_name: material.file_name, date: material.date, candidates: result.candidates, ...(material.suspicious === true ? { suspicious: true } : {}) })
       rejected.push(...result.rejected)
       continue
     }

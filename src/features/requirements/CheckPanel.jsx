@@ -1,7 +1,9 @@
 // W04 檢查結果：三要素、必填已填幾個、判定與缺項、約值、選項外、能不能試算（LEAD-01、LEAD-02、REQ-13、REQ-14、REQ-11）。
 // 全部是後端存好的結果，畫面只顯示、不重判（CORE-03）。
+// 有欄位的採用值來自可疑信時，多一行說明有幾處（SEC-02）。
 import Icon from '../../components/Icon.jsx'
 import { StatusTag } from '../../components/StatusTag.jsx'
+import { SUSPICIOUS_TAG } from './view-core.js'
 
 export default function CheckPanel({ check, lock }) {
   return (
@@ -38,6 +40,11 @@ export default function CheckPanel({ check, lock }) {
       <p className="app-sm">
         約值：數字 {check.approxNumbers} 處、日期 {check.approxDates} 處｜選項外 {check.offOption}｜待確認 {check.needsCheck}
       </p>
+      {check.suspiciousFields > 0 && (
+        <p className="app-sm" data-rule="SEC-02">
+          <StatusTag kind="danger">{SUSPICIOUS_TAG}</StatusTag> {check.suspiciousFields} 個欄位的採用值來自可疑信，需求資料照用，確認前請看過這些欄位
+        </p>
+      )}
       {check.blockers.length > 0 && (
         <div className="cd-notice cd-notice-warning" role="alert" data-rule="REQ-14">
           <p>擋住試算的原因：</p>

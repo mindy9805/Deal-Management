@@ -406,6 +406,97 @@ test('changesFrom：沒有任何修改時回空陣列', () => {
   assert.deepEqual(changesFrom(rows, {}), [])
 })
 
+// ---------- 可疑信標記（3-e；SEC-02、設計 R-10、AC-13）----------
+// 只標記：標記是後端存好的（suspicious_source），畫面只顯示、不判斷哪封信可疑，也不改任何值與判定（CORE-03）。
+
+const SUS = { ...src('email', '信件_9.eml', '2026-10-12', '預算改成 200 萬'), suspicious: true }
+const susFields = {
+  money: field({ value: 2000000, raw: '200 萬', basis: 'material', sources: [SUS], suspicious_source: true }),
+  shop: field({ ...FV.shop, suspicious_source: true, sources: [SUS] }),
+}
+const FV_SUS = { ...FV, ...susFields }
+const susConflict = { id: 'c-sus', field_code: 'money', adopted: { value: 2000000, raw: '200 萬', source: SUS }, candidates: [{ value: 1500000, raw: '150 萬左右', approx: true, source: src('recording', '錄音_1.txt', '2026-10-08', '預算 150 萬左右'), rule: 'source_priority' }] }
+const plainConflict = { id: 'c-plain', field_code: 'shop', adopted: { value: '範例花店', raw: '範例花店', source: src('email', '信件_1.eml', '2026-10-12', '我們是範例花店') }, candidates: [{ value: '另一家', raw: '另一家', source: src('note', '筆記_1.txt', '2026-10-09', '另一家'), rule: 'source_priority' }] }
+
+test('3-e buildGroups：採用值來自可疑信的欄位有「來源：可疑信」標籤，其他欄位沒有（SEC-02、AC-13）', () => {
+  const rows = buildGroups(defs, FV_SUS, { conflictCodes: new Set(), missingCodes: new Set() }).flatMap((g) => g.rows)
+  const tagsOf = (code) => rows.find((r) => r.code === code).tags.map((t) => t.text)
+  assert.ok(tagsOf('money').includes('來源：可疑信'))
+  assert.ok(tagsOf('shop').includes('來源：可疑信'))
+  assert.equal(rows.filter((r) => r.tags.some((t) => t.text === '來源：可疑信')).length, 2)
+  assert.equal(rows.find((r) => r.code === 'money').tags.find((t) => t.text === '來源：可疑信').kind, 'danger')
+})
+
+test('3-e buildGroups：標可疑不改值、來源、原文，也不吃掉原有的標籤（SEC-02：需求資料照用）', () => {
+  const plain = buildGroups(defs, FV, { conflictCodes: new Set(['money']), missingCodes: new Set() }).flatMap((g) => g.rows)
+  const flagged = buildGroups(defs, { ...FV, money: { ...FV.money, suspicious_source: true } }, { conflictCodes: new Set(['money']), missingCodes: new Set() }).flatMap((g) => g.rows)
+  const a = plain.find((r) => r.code === 'money')
+  const b = flagged.find((r) => r.code === 'money')
+  assert.deepEqual({ ...b, tags: [] }, { ...a, tags: [] })
+  assert.deepEqual(b.tags.map((t) => t.text).filter((x) => x !== '來源：可疑信'), a.tags.map((t) => t.text))
+})
+
+test('3-e buildGroups：舊的需求單沒有 suspicious_source 這欄，一律不標（NFR-01）', () => {
+  const old = Object.fromEntries(Object.entries(FV).map(([k, v]) => [k, (({ suspicious_source: _s, ...rest }) => rest)(v)]))
+  const rows = buildGroups(defs, old, {}).flatMap((g) => g.rows)
+  assert.equal(rows.some((r) => r.tags.some((t) => t.text === '來源：可疑信')), false)
+})
+
+test('3-e buildCheck：列出來自可疑信的欄位件數，判定與缺項不變（SEC-02）', () => {
+  const plain = buildCheck(defs, version())
+  const flagged = buildCheck(defs, version({ field_values: { ...FV, money: { ...FV.money, suspicious_source: true }, shop: { ...FV.shop, suspicious_source: true } } }))
+  assert.equal(plain.suspiciousFields, 0)
+  assert.equal(flagged.suspiciousFields, 2)
+  assert.deepEqual({ ...flagged, suspiciousFields: 0 }, plain)
+})
+
+test('3-e buildConflicts：可疑信蓋掉其他來源的衝突排最上面，其餘照設定檔順序；標記不改內容（R-10、NFR-01）', () => {
+  const plainMoney = { ...susConflict, id: 'c-plain-money', adopted: { ...susConflict.adopted, source: { ...SUS, suspicious: undefined } } }
+  // 沒有可疑信：照設定檔欄位順序（店名在預算前面）
+  const before = buildConflicts([plainMoney, plainConflict], defs, DERIVED)
+  assert.deepEqual(before.map((c) => [c.code, c.suspicious]), [['shop', false], ['money', false]])
+  // 預算那筆的採用值改成來自可疑信：它排到最上面，內容不變
+  const after = buildConflicts([susConflict, plainConflict], defs, DERIVED)
+  assert.deepEqual(after.map((c) => [c.code, c.suspicious]), [['money', true], ['shop', false]])
+  assert.deepEqual(after[0].adopted, { text: '2,000,000 元', source: '信件　信件_9.eml　10/12', excerpt: '預算改成 200 萬' })
+  assert.equal(after[0].dropped[0].rule, '來信優先於錄音，錄音優先於筆記')
+})
+
+test('3-e buildConflicts：順序固定，和送進來的順序無關；可疑的排在最前面、可疑之間照設定檔順序（NFR-01）', () => {
+  const susShop = { ...plainConflict, id: 'c-sus2', adopted: { ...plainConflict.adopted, source: { ...plainConflict.adopted.source, suspicious: true } } }
+  const plainWhen = { ...plainConflict, id: 'c-plain', field_code: 'when', adopted: { value: '2026-12-20', raw: '12/20', source: src('email', '信件_1.eml', '2026-10-12', '12/20 要到') }, candidates: [{ value: '2026-12-25', raw: '12/25', source: src('note', '筆記_1.txt', '2026-10-09', '12/25'), rule: 'source_priority' }] }
+  const a = buildConflicts([plainWhen, susConflict, susShop], defs, DERIVED).map((c) => c.id)
+  const b = buildConflicts([susShop, plainWhen, susConflict], defs, DERIVED).map((c) => c.id)
+  assert.deepEqual(a, b)
+  assert.deepEqual(a, ['c-sus2', 'c-sus', 'c-plain'])
+})
+
+test('3-e buildConflicts：只有採用值來自可疑信才排前面；被捨棄的是可疑信、或沒有任何捨棄值，不算蓋掉別人（R-10）', () => {
+  const droppedSus = { ...plainConflict, candidates: [{ ...plainConflict.candidates[0], source: SUS }] }
+  const list = buildConflicts([droppedSus, susConflict], defs, DERIVED)
+  assert.deepEqual(list.map((c) => [c.code, c.suspicious]), [['money', true], ['shop', false]])
+  const noDropped = buildConflicts([{ ...susConflict, candidates: [] }], defs, DERIVED)
+  assert.equal(noDropped[0].suspicious, false)
+})
+
+test('3-e buildW04View：有欄位來自可疑信 → 表頭要標「來源含可疑信」；沒有就不標；業務主管看到的一樣（SEC-02、AC-13）', () => {
+  const none = buildW04View(base())
+  assert.equal(none.suspicious, null)
+  const v = buildW04View(base({ versions: [version({ field_values: FV_SUS })], conflicts: [plainConflict, susConflict] }))
+  assert.deepEqual(v.suspicious, { count: 2, text: '來源含可疑信' })
+  assert.equal(v.conflicts[0].code, 'money', '可疑信蓋掉錄音的衝突排第一')
+  assert.equal(v.lock.locked, true, '標記不影響試算的鎖')
+  assert.equal(v.canConfirm, true, '標記不影響確認')
+  assert.deepEqual(buildW04View(base({ role: 'manager', whoPersonId: 'p-boss', versions: [version({ field_values: FV_SUS })] })).suspicious, { count: 2, text: '來源含可疑信' })
+})
+
+test('3-e buildW04View：看舊版本時，表頭照那一版的欄位判斷（SEC-02）', () => {
+  const old = version({ id: 'v-2', version_no: 2, field_values: FV })
+  const latest = version({ field_values: FV_SUS })
+  assert.equal(buildW04View(base({ versions: [latest, old], versionNo: 2 })).suspicious, null)
+  assert.equal(buildW04View(base({ versions: [latest, old], versionNo: 3 })).suspicious.count, 2)
+})
+
 // ---------- 程式裡沒有寫死產業或欄位代碼（CORE-01、INV-5）----------
 
 test('view-core.js 沒有產業名稱，也沒有設定檔的欄位代碼或三要素名稱（CORE-01）', async () => {
