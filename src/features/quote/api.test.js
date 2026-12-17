@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { callQuoteDoc, prepareAndSaveFiles, toBase64 } from './api.js'
+import { callQuoteDoc, downloadStored, prepareAndSaveFiles, previewFile, sendQuote, submitQuote, toBase64 } from './api.js'
 
 const FONT = readFileSync(new URL('../../../public/fonts/NotoSansTC-Regular.ttf', import.meta.url)).toString('base64')
 const DATA = {
@@ -64,4 +64,77 @@ test('後端沒回應時給白話的錯誤（不含規則編號）', async () =>
 test('字型檔轉 base64，大檔分段轉也和標準結果一樣', () => {
   const bytes = new Uint8Array(200_003).map((_, i) => (i * 37) % 256)
   assert.equal(toBase64(bytes.buffer), Buffer.from(bytes).toString('base64'))
+})
+
+// ── 6-c：送核、寄出、下載（設計 R-9、R-12；A-104）──
+
+test('送核：呼叫 quote-doc 的 submit（後端先掃描，再用登入者的權杖送核）（APV-01、R-12）', async () => {
+  const client = fakeClient([{ ok: true, quote: { id: 'q2', status: 'submitted' } }])
+  const r = await submitQuote({ client, caseNo: 'T1-001', quoteId: 'q2' })
+  assert.equal(r.ok, true)
+  assert.deepEqual(client.sent[0].body, { action: 'submit', case_no: 'T1-001', quote_id: 'q2' })
+})
+
+test('寄出：帶入單號 → 產生並存檔 → 寄出，三步依序；回傳已寄出的版本（QUOTE-06、FLOW-03、R-9）', async () => {
+  const files = { pdf: { path: 'T1/T1-001/v2/Q-T1-261014-01.pdf', sha256: 'a' }, docx: { path: 'T1/T1-001/v2/Q-T1-261014-01.docx', sha256: 'b' } }
+  const client = fakeClient([
+    { ok: true, quote: { id: 'q2' }, document: { ok: true, data: DATA } },
+    { ok: true, quote_id: 'q2', files },
+    { ok: true, quote: { id: 'q2', status: 'sent', sent_on: '2026-10-14' } },
+  ])
+  const r = await sendQuote({ client, caseNo: 'T1-001', quoteId: 'q2', fontBase64: FONT })
+  assert.equal(r.ok, true, r.error)
+  assert.equal(r.data.quote.status, 'sent')
+  assert.deepEqual(client.sent.map((s) => (s.body instanceof FormData ? s.body.get('action') : s.body.action)), ['prepare', 'save_files', 'send'])
+  assert.deepEqual(client.sent[2].body, { action: 'send', case_no: 'T1-001', quote_id: 'q2' })
+})
+
+test('補完寄出紀錄：只呼叫 send，不重新帶入單號、不重新存檔（A-104 審查 #1）', async () => {
+  const client = fakeClient([{ ok: true, quote: { id: 'q2', status: 'sent' }, already_sent: true }])
+  const r = await sendQuote({ client, caseNo: 'T1-001', quoteId: 'q2', fontBase64: FONT, resume: true })
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual(client.sent.map((s) => s.body), [{ action: 'send', case_no: 'T1-001', quote_id: 'q2' }])
+})
+
+test('信已寄出、記錄沒寫完：把 sent 帶給畫面（A-104 審查 #4）', async () => {
+  const client = fakeClient([{ http: { ok: false, sent: true, code: 'record_failed', error: '報價信已經寄出，但系統的寄出紀錄沒有寫完。' } }])
+  const r = await sendQuote({ client, caseNo: 'T1-001', quoteId: 'q2', fontBase64: FONT, resume: true })
+  assert.equal(r.ok, false)
+  assert.equal(r.sent, true)
+})
+
+test('寄出：存檔失敗就不寄（INV-1）；寄信結果不明時把 unknown 帶給畫面（R-9、FUP-08）', async () => {
+  const failSave = fakeClient([{ ok: true, quote: { id: 'q2' }, document: { ok: true, data: DATA } }, { http: { ok: false, error: '上傳的不是 PDF 檔' } }])
+  const r1 = await sendQuote({ client: failSave, caseNo: 'T1-001', quoteId: 'q2', fontBase64: FONT })
+  assert.deepEqual(r1, { ok: false, error: '上傳的不是 PDF 檔' })
+  assert.equal(failSave.sent.length, 2)
+
+  const unknown = fakeClient([
+    { ok: true, quote: { id: 'q2' }, document: { ok: true, data: DATA } },
+    { ok: true, quote_id: 'q2', files: {} },
+    { http: { ok: false, error: '程式中斷，不確定信有沒有寄出。先不要再寄，請系統管理員查寄件備份', unknown: true } },
+  ])
+  const r2 = await sendQuote({ client: unknown, caseNo: 'T1-001', quoteId: 'q2', fontBase64: FONT })
+  assert.equal(r2.ok, false)
+  assert.equal(r2.unknown, true)
+  assert.match(r2.error, /不確定/)
+})
+
+test('下載：寄出後讀 quotes 儲存區存好的檔（自己的登入，只讀得到自己公司的）；讀不到給白話錯誤（QUOTE-06、PERM-02）', async () => {
+  const asked = []
+  const blob = new Blob(['%PDF-'])
+  const client = { storage: { from: (bucket) => ({ download: async (path) => { asked.push([bucket, path]); return path.endsWith('.pdf') ? { data: blob, error: null } : { data: null, error: { message: 'not found' } } } }) } }
+  const ok = await downloadStored({ client, path: 'T1/T1-001/v2/Q-T1-261014-01.pdf' })
+  assert.deepEqual(ok, { ok: true, blob })
+  assert.deepEqual(asked[0], ['quotes', 'T1/T1-001/v2/Q-T1-261014-01.pdf'])
+  const bad = await downloadStored({ client, path: 'T1/T1-001/v2/Q-T1-261014-01.docx' })
+  assert.equal(bad.ok, false)
+  assert.match(bad.error, /下載/)
+})
+
+test('寄出前的預覽檔：用畫面上的報價資料當場產生，不存檔（TECH-02）', async () => {
+  const pdf = await previewFile({ data: { ...DATA, quote_no: null }, kind: 'pdf', fontBase64: FONT })
+  assert.equal(Buffer.from(new Uint8Array(await pdf.arrayBuffer()).subarray(0, 5)).toString('latin1'), '%PDF-')
+  const docx = await previewFile({ data: { ...DATA, quote_no: null }, kind: 'docx' })
+  assert.equal(Buffer.from(new Uint8Array(await docx.arrayBuffer()).subarray(0, 4)).toString('latin1'), 'PK\u0003\u0004')
 })

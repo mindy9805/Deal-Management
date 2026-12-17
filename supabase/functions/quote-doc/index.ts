@@ -1,5 +1,7 @@
 // TECH-02、TECH-03：W07 報價單的後端入口。用登入權杖驗證，管理金鑰只留在 Edge Function。
-// view、prepare 用 JSON；save_files 用 multipart/form-data（欄位 action、case_no、quote_id，檔案 pdf、docx）。
+// view、submit、prepare、send 用 JSON；save_files 用 multipart/form-data（欄位 action、case_no、quote_id，檔案 pdf、docx）。
+// 報價信只經過唯一寄信出口（NFR-04、DEMO-01）：掃描用 previewMail、寄出用 sendMail。
+import { previewMail, sendMail } from '../_shared/mail/index.js'
 import { createQuoteData } from './data.js'
 import { handleQuoteDoc } from './handlers.js'
 
@@ -45,6 +47,6 @@ Deno.serve(async (request) => {
   } catch {
     return reply(400, { ok: false, error: '請提供報價單資料（檔案不能超過 3MB）' })
   }
-  const { status, body } = await handleQuoteDoc(db, token, args)
+  const { status, body } = await handleQuoteDoc(db, token, args, { previewMail, sendMail })
   return reply(status, body)
 })

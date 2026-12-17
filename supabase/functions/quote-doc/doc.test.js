@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runCalc } from '../calc/engine.js'
-import { buildCustomerQuote, monthlyOf, scopeOf } from './doc.js'
+import { buildCustomerQuote, monthlyOf, quoteMailOf, scanLines, scopeOf } from './doc.js'
 
 const PARAMS = [
   { row: 2, code: 'mgmt_rate', value: '0.1' },
@@ -252,4 +252,53 @@ test('匯入案件改價沒有試算結果：範圍條件只要它用到的欄�
 test('同一版報價產生兩次，資料完全一樣（NFR-01、AC-10、INV-3）', () => {
   const args = input({ content: MONTHLY, calc: calcOf(MONTHLY), quote: { price_net: 40008, tax: 2000, gross: 42008 } })
   assert.deepEqual(buildCustomerQuote(args), buildCustomerQuote(structuredClone(args)))
+})
+
+// ── 6-c：寄前掃描的文字與報價信內容（設計 R-6、R-9；A-104）──
+
+test('掃描文字：報價單每一欄一行，標出是哪一欄；沒有值的欄位不列（QUOTE-01、R-6、AC-6）', () => {
+  const r = buildCustomerQuote(input({
+    content: MONTHLY, calc: calcOf(MONTHLY), quote: { price_net: 40008, tax: 2000, gross: 42008, quote_no: 'Q-ABC-261014-01', quote_date: '2026-10-14', valid_until: '2026-11-13' },
+  }))
+  assert.equal(r.ok, true, JSON.stringify(r.error))
+  const lines = scanLines(r.data)
+  const text = (label) => lines.find((l) => l.label === label)?.text
+  assert.equal(text('公司名稱'), '範例公司')
+  assert.equal(text('報價單號'), 'Q-ABC-261014-01')
+  assert.equal(text('客戶'), '範例客戶股份有限公司')
+  assert.equal(text('項目明細第 1 項'), '建置')
+  assert.equal(text('每月費用'), String(r.data.monthly.monthly_fee))
+  assert.equal(text('前置費'), String(r.data.monthly.setup_fee))
+  assert.equal(text('未稅'), '40008')
+  assert.equal(text('含稅總價'), '42008')
+  assert.equal(text('範圍包含第 1 項'), '座席與建置')
+  assert.ok(lines.some((l) => l.label.startsWith('範圍不包含')))
+  assert.ok(!lines.some((l) => l.label === '備註'), '沒有備註就不列')
+  assert.ok(lines.every((l) => typeof l.text === 'string' && l.text !== '' && !/[\r\n]/.test(l.text)), '每一行都是一行文字')
+})
+
+test('掃描文字：項目名稱有內部用詞時，原樣列出讓掃描擋下，不幫忙改掉（QUOTE-01、AC-6）', () => {
+  const calc = calcOf(PLAIN, VALUES, [{ name: '人力成本', amount: 500 }])
+  const r = buildCustomerQuote(input({ calc }))
+  assert.equal(r.ok, true, JSON.stringify(r.error))
+  assert.ok(scanLines(r.data).some((l) => l.text === '人力成本'))
+})
+
+test('報價信：主旨是「報價單 單號」，內文有有效期限與負責業務，不放任何金額（R-9、QUOTE-01）', () => {
+  const r = buildCustomerQuote(input({ quote: { quote_no: 'Q-ABC-261014-01', quote_date: '2026-10-14', valid_until: '2026-11-13' } }))
+  const mail = quoteMailOf(r.data)
+  assert.equal(mail.subject, '報價單 Q-ABC-261014-01')
+  assert.match(mail.text, /範例窗口/)
+  assert.match(mail.text, /2026-11-13/)
+  assert.match(mail.text, /範例業務/)
+  assert.match(mail.text, /sales@example\.com/)
+  for (const n of ['123400', '123,400', '6170', '6,170', '129570', '129,570']) assert.ok(!mail.text.includes(n), `內文不能有金額 ${n}`)
+  assert.doesNotMatch(mail.subject, /[\r\n]/)
+})
+
+test('報價信：還沒寄出（沒有單號與有效期限）時，用「寄出時帶入」代替，讓預覽也能掃描（R-6、APV-08）', () => {
+  const r = buildCustomerQuote(input())
+  const mail = quoteMailOf(r.data)
+  assert.equal(mail.subject, '報價單（寄出時帶入單號）')
+  assert.match(mail.text, /寄出時帶入/)
 })

@@ -173,3 +173,66 @@ export function buildCustomerQuote({ quote, calc, config, requirement, client, c
     },
   }
 }
+
+// ── 6-c：寄前掃描的文字與報價信內容（設計 R-6、R-9；A-104 的變更）──
+
+const oneLine = (v) => String(v ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim()
+
+// QUOTE-01、SEC-04（設計 R-6）：把客戶版報價資料轉成一行一行的文字，每行標出是報價單的哪一欄。
+// 這些文字交給寄信出口的 previewMail 掃描（和寄信時同一套規則，A-104）；沒有值的欄位不列。
+// 金額照存好的整數原樣列出（掃描比對數字用），不格式化、不計算（CORE-03）。
+export function scanLines(data) {
+  const lines = []
+  const add = (label, value) => {
+    const text = oneLine(value)
+    if (text) lines.push({ label, text })
+  }
+  add('公司名稱', data.company?.name)
+  add('報價單號', data.quote_no)
+  add('報價日', data.quote_date)
+  add('有效期限', data.valid_until)
+  add('客戶', data.customer?.name)
+  add('窗口', data.customer?.contact_name)
+  add('窗口信箱', data.customer?.contact_email)
+  add('負責業務', data.owner?.name)
+  add('業務信箱', data.owner?.email)
+  ;(data.items ?? []).forEach((it, i) => {
+    add(`項目明細第 ${i + 1} 項`, it?.name)
+    add(`項目明細第 ${i + 1} 項的說明`, it?.detail)
+  })
+  if (data.monthly) {
+    add('每月費用', data.monthly.monthly_fee)
+    add('合約月數', data.monthly.months)
+    add('前置費', data.monthly.setup_fee)
+  }
+  add('未稅', data.price_net)
+  add('稅額', data.tax)
+  add('含稅總價', data.gross)
+  ;(data.scope_included ?? []).forEach((t, i) => add(`範圍包含第 ${i + 1} 項`, t))
+  ;(data.scope_excluded ?? []).forEach((t, i) => add(`範圍不包含第 ${i + 1} 項`, t))
+  add('備註', data.note)
+  return lines
+}
+
+const PENDING = '寄出時帶入'
+
+// FLOW-03、QUOTE-06（設計 R-9）：報價信的主旨與內文。主旨「報價單 單號」；內文是固定的問候、有效期限與聯絡人，不放金額。
+// 還沒寄出（沒有單號、有效期限）時用「寄出時帶入」代替，讓 W07 預覽也能先掃描。
+export function quoteMailOf(data) {
+  const to = [oneLine(data.customer?.name), oneLine(data.customer?.contact_name)].filter(Boolean).join(' ')
+  const quoteNo = oneLine(data.quote_no)
+  const company = oneLine(data.company?.name)
+  return {
+    subject: quoteNo ? `報價單 ${quoteNo}` : `報價單（${PENDING}單號）`,
+    text: [
+      `${to || '您好'} 您好：`,
+      '',
+      `感謝您的詢價。附件是${company}的報價單${quoteNo ? ` ${quoteNo}` : ''}（PDF），請參閱。`,
+      `報價有效期限至 ${oneLine(data.valid_until) || PENDING}。`,
+      '如有任何問題，歡迎與我聯絡。',
+      '',
+      oneLine(data.owner?.name),
+      oneLine(data.owner?.email),
+    ].join('\n').trimEnd(),
+  }
+}
