@@ -49,4 +49,21 @@ for (const id of ['example-a', 'example-b']) {
     assert.equal(r.price_with_tax, e.price_with_tax, '含稅總價')
     assert.equal(Number(r.margin_pct_1dp), e.margin_pct_1dp, '毛利率（小數一位）')
   })
+
+  if (id === 'example-a') {
+    test('算例 A 加入 3,000 元手動項目後重算（QUOTE-02）', { skip: missing }, () => {
+      const { content } = parseConfigBook(toBook(readXlsx(configPath)))
+      const manual = { key: 'extra-test', name: '加購項目', amount: 3000, author_person_id: 'test-owner' }
+      const result = runCalc({ content, fieldValues: fx.field_values, manualItems: [manual] })
+      assert.equal(result.ok, true, JSON.stringify(result.error))
+      // 管理費 53,550 × 12% = 6,426，成本＋管理費 59,976。
+      assert.equal(result.cost, 53550)
+      assert.equal(result.mgmt_fee, 6426)
+      assert.equal(result.suggested_price, 85680)
+      assert.equal(result.floor_price, 73141)
+      assert.equal(result.price_with_tax, 89964)
+      assert.equal(result.items.at(-1).author_person_id, manual.author_person_id)
+      assert.equal(result.items.at(-1).manual, true)
+    })
+  }
 }

@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readXlsx, toBook } from '../../../tests/helpers/read-xlsx.js'
 import { parseConfigBook } from '../config-import/config-book.js'
-import { runCalc } from './engine.js'
+import * as engine from './engine.js'
+const { runCalc } = engine
 
 const privateDir = fileURLToPath(new URL('../../../_private/', import.meta.url))
 const ac02Dir = join(privateDir, '測試需求單', 'AC-02')
@@ -62,4 +63,24 @@ test('選項外的值：被公式引用才擋（REQ-14、AC-6）', { skip }, () 
   const site = runCalc({ content, fieldValues: { ...c.field_values, site_type: '展示間' } })
   assert.equal(site.ok, true, JSON.stringify(site.error))
   assert.equal(site.suggested_price, base.suggested_price)
+})
+
+test('素材預算與匯入報價改價依 PRD 算例驗證（CALC-06、CALC-07、CORE-04）', { skip }, () => {
+  const prd = readFileSync(join(privateDir, 'PRD.md'), 'utf8')
+  const [budgetInWan, floorText] = prd.match(/預算 (\d+) 萬低於底價 ([\d,]+)/).slice(1)
+  const budget = Number(budgetInWan) * 10000
+  const floor = Number(floorText.replaceAll(',', ''))
+  const quoteCase = cases.find((c) => c.expected.floor_price === floor)
+  assert.ok(quoteCase)
+  const calc = runCalc({ content: loadConfig(quoteCase.config_file), fieldValues: quoteCase.field_values })
+  assert.equal(calc.ok, true, JSON.stringify(calc.error))
+  assert.equal(engine.negotiationOf({ budget, floor: calc.floor_price, suggested: calc.suggested_price }).amount, floor - budget)
+  const expectedMargin = prd.match(/但毛利率 (\d+\.\d+)%/)[1]
+  assert.equal(engine.priceAt({ price: budget, costPlusMgmt: calc.cost_plus_mgmt }).margin_pct_2dp, expectedMargin)
+
+  const [original, edited, margin] = prd.match(/降 5%：([\d,]+) → ([\d,]+)，毛利率約 (\d+\.\d+)%/).slice(1)
+  const result = engine.importedBasisOf({ price: Number(original.replaceAll(',', '')), margin: '0.29', minMargin: '0.15' })
+  const updated = engine.priceAt({ price: Number(edited.replaceAll(',', '')), costPlusMgmt: result.cost_plus_mgmt, floorPrice: result.floor_price })
+  assert.equal(updated.margin_pct_1dp, margin)
+  assert.equal(updated.below_floor, false)
 })

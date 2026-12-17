@@ -203,7 +203,7 @@ function evalRow(r, lookup) {
 
 // 某個報價（未稅、整數元）下的含稅、稅額與毛利率（CALC-02）。
 // 毛利率用分數精確算；margin 存檔用（截到 20 位小數），比門檻時要用整數重算，不用這個文字（APV-02）。
-export function priceAt({ price, costPlusMgmt }) {
+export function priceAt({ price, costPlusMgmt, floorPrice = null }) {
   if (!Number.isSafeInteger(price) || price <= 0) throw new CalcError('報價要是大於 0 的整數元')
   if (!Number.isSafeInteger(costPlusMgmt)) throw new CalcError('成本＋管理費要是整數元')
   const p = fromInt(price)
@@ -215,5 +215,40 @@ export function priceAt({ price, costPlusMgmt }) {
     tax: toSafeInteger(sub(gross, p)),
     margin: toTruncated(margin, 20),
     margin_pct_1dp: toFixed(mul(margin, HUNDRED), 1),
+    margin_pct_2dp: toFixed(mul(margin, HUNDRED), 2),
+    below_floor: floorPrice === null ? null : price < floorPrice,
+  }
+}
+
+// CALC-06、CORE-04：提示只比較已確認的預算與本次試算的底價、建議報價。
+export function negotiationOf({ budget, floor, suggested }) {
+  const text = typeof budget === 'string' || typeof budget === 'number' ? String(budget).trim() : ''
+  if (!NUMBER_TEXT.test(text)) return { kind: 'none', label: '需求單沒有預算', amount: null }
+  const available = fromText(text)
+  const minimum = fromInt(floor)
+  if (cmp(available, minimum) < 0) {
+    return { kind: 'below_floor', label: '預算低於底價', amount: Number(toDisplay(sub(minimum, available), 20)) }
+  }
+  if (cmp(available, fromInt(suggested)) < 0) {
+    return { kind: 'room', label: '可議價空間', amount: Number(toDisplay(sub(available, minimum), 20)) }
+  }
+  return { kind: 'enough', label: '預算充足', amount: null }
+}
+
+// CALC-07、STG-05：既有案件沒有試算，從匯入的原價和毛利率倒推成本基礎。
+export function importedBasisOf({ price, margin, minMargin }) {
+  if (!Number.isSafeInteger(price) || price <= 0 || isBlank(margin) || isBlank(minMargin)) {
+    throw new CalcError('匯入報價缺少原價、毛利率或設定檔的最低毛利率')
+  }
+  const minimum = fromText(minMargin)
+  const importedMargin = fromText(margin)
+  if (cmp(minimum, ONE) >= 0 || cmp(importedMargin, ONE) > 0) {
+    throw new CalcError('匯入報價的毛利率或設定檔的最低毛利率無法用來推算底價')
+  }
+  const cost = round(mul(fromInt(price), sub(ONE, importedMargin)))
+  return {
+    cost_plus_mgmt: toSafeInteger(cost),
+    floor_price: toSafeInteger(round(div(cost, sub(ONE, minimum)))),
+    suggested_price: price,
   }
 }

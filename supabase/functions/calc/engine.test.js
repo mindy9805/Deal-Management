@@ -242,6 +242,8 @@ test('改價後的含稅與毛利率：含稅 0.5 進位，毛利率用分數精
     tax: 205,
     margin: '0.30024449877750611246',
     margin_pct_1dp: '30.0',
+    margin_pct_2dp: '30.02',
+    below_floor: null,
   })
   // 報價低於成本 → 負毛利；(2000 − 2862) / 2000 = −0.431 → −43.1
   assert.equal(priceAt({ price: 2000, costPlusMgmt: 2862 }).margin_pct_1dp, '-43.1')
