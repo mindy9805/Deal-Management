@@ -93,7 +93,7 @@ export function findOtherCaseData(subject, text, d) {
   const amounts = d.otherAmounts.filter((a) => a >= 10000) // 5 位數以上才比
   const problems = []
   for (const { where, line } of eachLine(subject, text)) {
-    const add = (what) => problems.push({ code: 'other_case_data', message: `${where}出現其他案件的${what}（SEC-04）` })
+    const add = (what) => problems.push({ code: 'other_case_data', message: `${where}出現其他案件的${what}` })
     if (hasOther(line, own, [...names, ...(where === '主旨' ? aliases : longAliases)])) add('客戶名稱')
     if (hasOther(line, own, caseNos)) add('案件編號')
     if (hasAmount(amountsIn(line), amounts, d.ownAmounts)) add('金額')
@@ -108,8 +108,8 @@ function findInternalData(subject, text, d) {
   const problems = []
   for (const { where, line } of eachLine(subject, text)) {
     const word = INTERNAL_WORDS.find((w) => line.includes(w))
-    if (word) problems.push({ code: 'internal_data', message: `${where}出現內部資料「${word}」，不能給客戶看（QUOTE-01）` })
-    else if (hasAmount(amountsIn(line), amounts, d.allowedAmounts)) problems.push({ code: 'internal_data', message: `${where}出現試算的內部金額，不能給客戶看（QUOTE-01）` })
+    if (word) problems.push({ code: 'internal_data', message: `${where}出現內部資料「${word}」，不能給客戶看` })
+    else if (hasAmount(amountsIn(line), amounts, d.allowedAmounts)) problems.push({ code: 'internal_data', message: `${where}出現試算的內部金額，不能給客戶看` })
   }
   return problems
 }
@@ -132,7 +132,7 @@ export function checkMail(mail, d) {
 
   // 重複寄（R-7）：已經寄過或結果不明時，其他問題都不重要，只回這一個
   const resend = kind === 'weekly_report' && !d.system // 業務主管按「重寄」
-  if (d.log?.status === 'sending') return [{ code: 'send_unknown', message: '這封信正在寄，或上次的結果還不確定。先不要再寄，請 Mindy 查寄件備份（FUP-08）' }]
+  if (d.log?.status === 'sending') return [{ code: 'send_unknown', message: '這封信正在寄，或上次的結果還不確定。先不要再寄，請系統管理員查寄件備份' }]
   const refSent = kind === 'quote' ? ['sent'] : isCase ? ['sent', 'replied'] : []
   if (!resend && (d.log?.status === 'sent' || refSent.includes(d.ref?.status))) return [{ code: 'already_sent', message: '這封信已經寄過了' }]
 
@@ -142,29 +142,29 @@ export function checkMail(mail, d) {
   if (kind !== 'quote' && isCase && d.ref.kind !== kind) add('bad_input', '信件種類和這一筆追問不符')
 
   if (isCase) {
-    if (!d.owner?.active || !oneMailbox(d.owner.email)) add('no_owner', '還沒有在職的負責業務，請業務主管先指派（FUP-02）')
+    if (!d.owner?.active || !oneMailbox(d.owner.email)) add('no_owner', '還沒有在職的負責業務，請業務主管先指派')
     const contact = clean(d.caseRow.contact_email)
     // 有已確認的需求單才比；待確認版本裡的新信箱不採用，要業務確認（SEC-03）
     const differs = d.confirmedContact !== undefined && clean(d.confirmedContact) !== contact
-    if (differs || (contact && !oneMailbox(contact))) add('recipient_mismatch', '案件登記的窗口信箱，和已確認的需求單不一樣或格式不對。請先確認窗口（FUP-02、SEC-03）')
-    else if (kind === 'quote' && !contact) add('no_contact', '這個案件沒有窗口信箱，報價單不能寄（FUP-02）')
-    if (kind !== 'quote' && !subject.includes(d.caseRow.case_no)) add('subject_missing_case_no', `主旨要有案件編號 ${d.caseRow.case_no}（INT-10）`)
-  } else if (!d.managers.length) add('no_manager', '這家公司沒有在職的業務主管，不知道要寄給誰（RPT-04）')
+    if (differs || (contact && !oneMailbox(contact))) add('recipient_mismatch', '案件登記的窗口信箱，和已確認的需求單不一樣或格式不對。請先確認窗口')
+    else if (kind === 'quote' && !contact) add('no_contact', '這個案件沒有窗口信箱，報價單不能寄')
+    if (kind !== 'quote' && !subject.includes(d.caseRow.case_no)) add('subject_missing_case_no', `主旨要有案件編號 ${d.caseRow.case_no}`)
+  } else if (!d.managers.length) add('no_manager', '這家公司沒有在職的業務主管，不知道要寄給誰')
 
   problems.push(...findOtherCaseData(subject, text, d))
   if (isCase) problems.push(...findInternalData(subject, text, d))
 
   if (kind === 'quote') {
     const q = d.ref
-    if (q.status !== 'approved') add('quote_not_approved', '報價還沒有核准完成，不能寄（APV-01）')
+    if (q.status !== 'approved') add('quote_not_approved', '報價還沒有核准完成，不能寄')
     else if (!d.preview) { // 預覽時 PDF 還沒產生（APV-08：按寄出時才帶入報價日與單號）
       const ready = filled(q.quote_no) && q.valid_until && q.quote_date === d.settings?.base_date && q.files?.pdf?.path && q.files.pdf.sha256
-      if (!ready) add('quote_not_ready', '單號、報價日、有效期限或 PDF 還沒準備好，或報價日不是今天（QUOTE-03、APV-08）')
-      else if (!attachmentOk(d.attachment, `${d.clientCode}/${d.caseRow.case_no}`)) add('attachment_invalid', '報價單 PDF 不對：位置、內容或大小不符合，請重新產生（APV-08）')
+      if (!ready) add('quote_not_ready', '單號、報價日、有效期限或 PDF 還沒準備好，或報價日不是今天')
+      else if (!attachmentOk(d.attachment, `${d.clientCode}/${d.caseRow.case_no}`)) add('attachment_invalid', '報價單 PDF 不對：位置、內容或大小不符合，請重新產生')
     }
   }
 
-  if (!oneMailbox(d.settings?.test_mailbox)) add('test_mailbox_invalid', '測試信箱沒設定好（要剛好一個信箱），請找 Mindy（DEMO-01）')
-  if (d.settings?.test_mode !== true) add('test_mode_off', '測試信箱模式沒有開著，所以不寄，請找 Mindy（DEMO-01）')
+  if (!oneMailbox(d.settings?.test_mailbox)) add('test_mailbox_invalid', '測試信箱沒設定好（要剛好一個信箱），請聯絡系統管理員')
+  if (d.settings?.test_mode !== true) add('test_mode_off', '測試信箱模式沒有開著，所以不寄，請聯絡系統管理員')
   return problems
 }

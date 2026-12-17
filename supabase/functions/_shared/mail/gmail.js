@@ -11,8 +11,8 @@ export class MailError extends Error {
     Object.assign(this, { code, unknown })
   }
 }
-const authError = () => new MailError('gmail_auth', 'Gmail 授權失效或連不上，信沒有寄出，請找 Mindy')
-const unknownError = () => new MailError('send_unknown', '連線中斷，不確定信有沒有寄出。先不要再寄，請 Mindy 查寄件備份', true)
+const authError = () => new MailError('gmail_auth', 'Gmail 授權失效或連不上，信沒有寄出，請聯絡系統管理員')
+const unknownError = () => new MailError('send_unknown', '連線中斷，不確定信有沒有寄出。先不要再寄，請系統管理員查寄件備份', true)
 
 // env(名稱) 讀密鑰；fetch 由外面帶入，測試用假的
 export function createGmail({ fetch, env, timeoutMs = 30_000 }) {
@@ -38,7 +38,7 @@ export function createGmail({ fetch, env, timeoutMs = 30_000 }) {
     if (res.ok && data?.id) return { id: data.id, threadId: data.threadId ?? null }
     console.error('mail: gmail send failed', res.status, data?.error?.status ?? '')
     if (res.status === 401 || res.status === 403) throw authError()
-    if (res.status >= 400 && res.status < 500 && res.status !== 408) throw new MailError('gmail_rejected', 'Gmail 拒絕了這封信，信沒有寄出，請找 Mindy')
+    if (res.status >= 400 && res.status < 500 && res.status !== 408) throw new MailError('gmail_rejected', 'Gmail 拒絕了這封信，信沒有寄出，請聯絡系統管理員')
     throw unknownError() // 5xx、逾時，或說成功卻沒有信件編號
   }
 
