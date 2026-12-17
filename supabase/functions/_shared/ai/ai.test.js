@@ -90,7 +90,12 @@ test('Gemini：每種失敗分清楚，訊息不含金鑰與素材內容', async
   assert.equal((await kind(() => json(200, done('{}', 'incomplete')))).kind, 'bad_output')
   assert.equal((await kind(() => json(200, {}))).kind, 'bad_output')
   assert.equal((await kind(() => { throw new TypeError('network') })).kind, 'temporary')
-  assert.equal((await kind((init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason))))).kind, 'temporary', '逾時')
+  // 逾時：Node 的 AbortSignal.timeout 計時器不會讓程式等它，沒有別的事要等時測試會在逾時前結束（被取消）。
+  // 這裡另外掛一個計時器讓程式等到逾時觸發，觸發後就清掉；預期結果不變（TECH-03）
+  assert.equal((await kind((init) => new Promise((_, no) => {
+    const wait = setTimeout(() => {}, 1_000)
+    init.signal.addEventListener('abort', () => { clearTimeout(wait); no(init.signal.reason) })
+  }))).kind, 'temporary', '逾時')
   let called = false
   assert.equal((await kind(() => { called = true }, '')).kind, 'config')
   assert.equal(called, false, '沒有金鑰就不連出去')
