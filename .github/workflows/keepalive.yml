@@ -1,0 +1,31 @@
+# 防暫停的定時查詢（TECH-03）
+# Supabase 免費方案一週內資料庫活動太少會被暫停，這裡每 3 天連上資料庫查一次。
+# 需要的密鑰（由 Mindy 在 GitHub Settings → Secrets and variables → Actions 輸入）：
+#   SUPABASE_DB_URL  Supabase 後台 Connect 裡「Session pooler」的連線字串（含資料庫密碼）
+# 不在整點跑，GitHub 整點的排程容易延遲。月底接下個月 1 號時間隔會短一點，沒關係。
+name: 防暫停查詢
+
+on:
+  schedule:
+    - cron: '17 3 */3 * *' # UTC 03:17 = 台灣 11:17
+  workflow_dispatch: # 手動按鈕：Actions → 防暫停查詢 → Run workflow
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 查詢資料庫（只讀，不印內容）
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::找不到密鑰 SUPABASE_DB_URL，請 Mindy 先輸入（見 Settings → Secrets and variables → Actions）"
+            exit 1
+          fi
+          # 只確認查得到，結果不印出來（公開 repo 的 log 誰都看得到）
+          psql "$SUPABASE_DB_URL" --no-psqlrc -v ON_ERROR_STOP=1 -tA -c 'select count(*) from public.cases' > /dev/null
+          echo "連線成功"
