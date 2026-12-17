@@ -40,3 +40,10 @@ test('信箱：信件用寄件人；錄音筆記用內文裡不是自己公司�
   assert.deepEqual(note('a@x.example.test 或 b@x.example.test'), { email: null, email_ambiguous: true })
   assert.deepEqual(note('沒有信箱'), { email: null, email_ambiguous: false })
 })
+
+test('只出現在信箱裡的字不是公司名：AI 把網域當公司抄出來也不採用（INT-04、INV-4）', () => {
+  const text = '陳測試：我的信箱是 chen@sample-food.example.test，公司是 Sample Food'
+  const clean = (companies) => cleanIdentity({ companies, contact: '陳測試' }, text, { name: '虛構一號公司', staff: [] }).companies
+  assert.deepEqual(clean(['sample-food.example.test', 'sample-food', 'chen@sample-food.example.test']), [])
+  assert.deepEqual(clean(['Sample Food', 'sample-food.example.test']), ['Sample Food'])
+})
