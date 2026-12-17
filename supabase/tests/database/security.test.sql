@@ -15,8 +15,9 @@ select set_eq($$
 select set_eq($$
   select p.proname::text from pg_proc p
   where p.pronamespace = 'public'::regnamespace and has_function_privilege('authenticated', p.oid, 'execute') $$,
-  $$ values ('can_sign_in'), ('whoami'), ('list_switchable_people'), ('switch_identity'), ('record_manual_action'), ('review_industry_config'), ('is_case_owner'), ('resolve_material') $$,
-  '登入者只能呼叫這 8 個函式；save_industry_config、save_intake_matches 只給後端（INV-10）');
+  $$ values ('can_sign_in'), ('whoami'), ('list_switchable_people'), ('switch_identity'), ('record_manual_action'), ('review_industry_config'), ('is_case_owner'), ('resolve_material'),
+    ('submit_quote'), ('decide_quote') $$,
+  '登入者只能呼叫這 10 個函式；save_industry_config、save_intake_matches、save_calc_run、save_quote_version 只給後端（INV-10）；送核與核准由函式自己檢查資格（APV-01、APV-06）');
 
 select is_empty($$
   select p.proname from pg_proc p

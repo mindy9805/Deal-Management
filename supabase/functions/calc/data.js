@@ -52,7 +52,7 @@ export function createCalcData({ url, anonKey, serviceKey, fetcher = fetch }) {
     }),
     async readState(token, caseRow) {
       const scope = { client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id }
-      const [requirement, calc, quote, settings] = await Promise.all([
+      const [requirement, calc, quote, settings, thresholds] = await Promise.all([
         one('requirement_versions', token, { ...scope, select: 'id,status,industry_config_id,field_values', order: 'version_no.desc' }),
         one('calc_results', token, {
           ...scope, select: 'id,status,requirement_version_id,industry_config_id,inputs,summary,cost,mgmt_fee,suggested_price,floor_price',
@@ -62,9 +62,11 @@ export function createCalcData({ url, anonKey, serviceKey, fetcher = fetch }) {
           ...scope, select: 'id,price_net,margin::text,status,calc_result_id,is_imported,summary', order: 'version_no.desc',
         }),
         one('system_settings', token, { select: 'base_date', id: 'eq.1' }),
+        // APV-02：核准門檻用呼叫者權杖讀（列級權限只給同公司）；毛利率門檻用文字，保留原本的位數
+        one('approval_thresholds', token, { select: 'margin_min::text,gross_limit', client_code: 'eq.' + caseRow.client_code }),
       ])
       const config = await readConfig(token, caseRow, requirement)
-      return { case: caseRow, requirement, calc, quote, config, baseDate: settings?.base_date ?? null }
+      return { case: caseRow, requirement, calc, quote, config, thresholds, baseDate: settings?.base_date ?? null }
     },
     saveRun: (body) => rest('rpc/save_calc_run', { service: true, body }),
     saveQuote: (body) => rest('rpc/save_quote_version', { service: true, body }),

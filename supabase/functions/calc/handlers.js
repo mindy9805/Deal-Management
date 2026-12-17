@@ -1,9 +1,10 @@
 import { CalcError } from '../_shared/formula/decimal.js'
 import { CalcDataError } from './data.js'
-import { importedBasisOf, negotiationOf, priceAt, runCalc } from './engine.js'
+import { importedBasisOf, levelOf, negotiationOf, priceAt, runCalc } from './engine.js'
 
 const ACTIONS = new Set(['run', 'reprice', 'add_item', 'remove_item'])
 const REQ_CHANGED = '最新需求單尚未確認或已變更，請先確認需求單'
+const NO_THRESHOLDS = '讀不到這家公司的核准門檻，請總經理到 W10 確認設定'
 const response = (status, body) => ({ status, body })
 const problem = (status, error) => response(status, { ok: false, error })
 
@@ -40,16 +41,21 @@ export async function handleCalc(db, token, args) {
 }
 
 // CALC-07、APV-05：每次改價只更新這一版的金額快照，並留下前一版價格。
+// APV-02、APV-05：每個新版本都重新判定核准層級，連同當時的門檻存進快照；送核時資料庫會比對門檻沒變。
 function quotePayload(state, basis, price, reason, kind) {
   const calculated = priceAt({ price, costPlusMgmt: basis.cost_plus_mgmt, floorPrice: basis.floor_price })
   const { below_floor, margin_pct_1dp, margin_pct_2dp, ...amounts } = calculated
+  const approval = levelOf({ price, costPlusMgmt: basis.cost_plus_mgmt, floorPrice: basis.floor_price, thresholds: state.thresholds })
   return {
     ...amounts,
+    approval_level: approval.level,
     below_floor_reason: below_floor ? reason : null,
     expected_quote_id: state.quote?.id ?? null,
     summary: {
       ...basis,
       margin_pct_1dp, margin_pct_2dp, below_floor,
+      approval_reasons: approval.reasons,
+      thresholds: approval.thresholds,
       change_kind: kind,
       prev_price_net: state.quote?.price_net ?? null,
     },
@@ -87,6 +93,7 @@ async function saveRun(db, actor, state, args) {
   }
   const result = runCalc({ content: config?.content, fieldValues, manualItems })
   let nextQuote = null
+  if (result.ok && !state.thresholds) return problem(409, NO_THRESHOLDS)
   if (result.ok) {
     const budgetField = config.content.fields?.find((field) => field.lead_key === '預算')?.code
     const budget = budgetField && Object.hasOwn(fieldValues, budgetField) ? fieldValues[budgetField] : null
@@ -106,8 +113,9 @@ async function saveRun(db, actor, state, args) {
     record.error = { ...result.error, config_name: config?.config_name ?? null }
   }
 
+  // STG-01：要不要從可行性評估進到提案由資料庫在同一個交易裡判斷（試算成功、需求單已確認且是線索、案子還在可行性評估）
   const saved = await db.saveRun({
-    p_actor: actor, p_case_id: state.case.id, p_calc: record, p_quote: nextQuote, p_advance_stage: false,
+    p_actor: actor, p_case_id: state.case.id, p_calc: record, p_quote: nextQuote, p_advance_stage: true,
   })
   return response(200, { ok: true, ...saved })
 }
@@ -144,6 +152,7 @@ async function reprice(db, actor, state, args) {
   }
   const reason = args.reason?.trim() || null
   if (args.price < basis.floor_price && !reason) return problem(400, '報價低於底價，請填寫一句理由')
+  if (!state.thresholds) return problem(409, NO_THRESHOLDS)
 
   const saved = await db.saveQuote({
     p_actor: actor, p_case_id: state.case.id, p_quote: {

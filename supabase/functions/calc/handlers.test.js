@@ -17,6 +17,8 @@ function fixture() {
     requirement: { id: 'req-1', status: 'confirmed', field_values: { qty: 10, funds: '1200', budget: 9999 } },
     config: { id: 'cfg-1', content },
     baseDate: '2026-10-14',
+    // 核准門檻（APV-02）：這家公司在 approval_thresholds 的值，用呼叫者權杖讀
+    thresholds: { margin_min: '0.15', gross_limit: 2000000 },
     calc: null,
     quote: null,
   }
@@ -146,6 +148,7 @@ test('設定版本優先取需求單，再取案件，最後按客戶設定名�
       calc_results: [],
       quotes: [],
       system_settings: [{ base_date: '2026-10-14' }],
+      approval_thresholds: [{ margin_min: '0.15', gross_limit: 2000000 }],
       industry_configs: [{ id: url.searchParams.get('id') ?? 'active' }],
       save_calc_run: { status: 'ok' },
     }[table]
@@ -153,6 +156,10 @@ test('設定版本優先取需求單，再取案件，最後按客戶設定名�
   }
   const db = createCalcData({ url: 'https://example.test', anonKey: 'anon', serviceKey: 'sb_secret_test', fetcher })
   const read = () => db.readState('session', { id: 'case-1', client_code: 'T1', industry_config_id: choice.case })
+  assert.deepEqual((await read()).thresholds, { margin_min: '0.15', gross_limit: 2000000 })
+  const thresholdRead = requested.find((r) => r.table === 'approval_thresholds')
+  assert.equal(thresholdRead.params.get('client_code'), 'eq.T1')
+  assert.equal(thresholdRead.params.get('select'), 'margin_min::text,gross_limit')
   assert.equal((await read()).config.id, 'eq.req-config')
   choice.requirement = null
   assert.equal((await read()).config.id, 'eq.case-config')
@@ -165,4 +172,36 @@ test('設定版本優先取需求單，再取案件，最後按客戶設定名�
   await db.saveRun({})
   assert.equal(requested.at(-1).auth, undefined)
   assert.equal(requested.at(-1).key, 'sb_secret_test')
+})
+
+test('每個新報價版本都帶著後端判定的核准層級與當時的門檻（APV-02、APV-05）', async () => {
+  const { state, writes, send } = fixture()
+  // 建議報價 1,571：毛利率 (1,571 − 1,100) ÷ 1,571 ≈ 29.98%、含稅 1,650 → 只需主管
+  await send('run')
+  const first = writes[0].p_quote
+  assert.equal(first.approval_level, 'manager')
+  assert.deepEqual(first.summary.thresholds, { margin_min: '0.15', gross_limit: 2000000 })
+  assert.deepEqual(first.summary.approval_reasons, ['毛利率 29.98% 不低於門檻 15%；含稅 1,650 未達 2,000,000 → 只需業務主管'])
+  // 改價 1,200：毛利率 (1,200 − 1,100) ÷ 1,200 ≈ 8.33% → 要加總經理（改價後重新判定）
+  await send('reprice', { price: 1200, reason: '調整範圍' })
+  assert.equal(writes[1].p_quote.approval_level, 'manager_gm')
+  // 手動項目重算後同樣重新判定；門檻照這家公司的設定（含稅 1,650 ≥ 1,000）
+  state.thresholds = { margin_min: '0.15', gross_limit: 1000 }
+  await send('run')
+  assert.equal(writes[2].p_quote.approval_level, 'manager_gm')
+  assert.deepEqual(writes[2].p_quote.summary.thresholds, { margin_min: '0.15', gross_limit: 1000 })
+})
+
+test('讀不到核准門檻就不存新報價（APV-02）', async () => {
+  const { state, writes, send } = fixture()
+  state.thresholds = null
+  assert.equal((await send('run')).status, 409)
+  assert.equal(writes.length, 0)
+})
+
+test('試算一律請資料庫判斷要不要進到提案（STG-01）', async () => {
+  const { writes, send } = fixture()
+  await send('run')
+  await send('add_item', { name: '加購', amount: 10 })
+  assert.deepEqual(writes.map((w) => w.p_advance_stage), [true, true])
 })

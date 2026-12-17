@@ -2,7 +2,7 @@
 // 只用自製的設定與數字（不放素材裡的公司或案件），預期值在註解裡逐步手算。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { priceAt, runCalc } from './engine.js'
+import { levelOf, priceAt, runCalc } from './engine.js'
 
 // 自製設定：欄位、參數、衍生計算、計價項目的格式照 config-import 的 parseConfigBook 輸出
 const CONFIG = Object.freeze({
@@ -274,4 +274,74 @@ test('改價後的含稅與毛利率：含稅 0.5 進位，毛利率用分數精
   assert.equal(priceAt({ price: 2000, costPlusMgmt: 2862 }).margin_pct_1dp, '-43.1')
   assert.throws(() => priceAt({ price: 0, costPlusMgmt: 2862 }))
   assert.throws(() => priceAt({ price: 100.5, costPlusMgmt: 2862 }))
+})
+
+// ── 核准層級 levelOf（APV-02～APV-04；設計 R-11、AC-11、INV-4）──
+// 門檻照 approval_thresholds 的預設值（APV-02：毛利率 15%、含稅 2,000,000）；毛利率一律用分數比，不用四捨五入後的值。
+const DEFAULT_THRESHOLDS = Object.freeze({ margin_min: '0.15', gross_limit: 2000000 })
+const level = (args) => levelOf({ thresholds: DEFAULT_THRESHOLDS, ...args })
+
+test('含稅恰好 2,000,000 要加總經理；1,999,999 且毛利率夠只需主管（APV-02、APV-03）', () => {
+  // 1,904,762 × 1.05 = 2,000,000.1 → 2,000,000；毛利率 904,762 ÷ 1,904,762 ≈ 47.5%
+  const at = level({ price: 1904762, costPlusMgmt: 1000000 })
+  assert.equal(at.level, 'manager_gm')
+  assert.equal(at.label, '業務主管＋總經理')
+  assert.deepEqual(at.reasons, ['毛利率 47.50% 不低於門檻 15%；含稅 2,000,000 達 2,000,000 → 業務主管＋總經理'])
+  assert.deepEqual(at.thresholds, { margin_min: '0.15', gross_limit: 2000000 })
+  // 1,904,761 × 1.05 = 1,999,999.05 → 1,999,999
+  const below = level({ price: 1904761, costPlusMgmt: 1000000 })
+  assert.equal(below.level, 'manager')
+  assert.equal(below.label, '只需業務主管')
+  assert.deepEqual(below.reasons, ['毛利率 47.50% 不低於門檻 15%；含稅 1,999,999 未達 2,000,000 → 只需業務主管'])
+})
+
+test('毛利率 14.96% 要加總經理；剛好 15% 只需主管（APV-02）', () => {
+  // (10,000 − 8,504) ÷ 10,000 = 0.1496
+  const low = level({ price: 10000, costPlusMgmt: 8504 })
+  assert.equal(low.level, 'manager_gm')
+  assert.deepEqual(low.reasons, ['毛利率 14.96% 低於門檻 15%；含稅 10,500 未達 2,000,000 → 業務主管＋總經理'])
+  // (100,000 − 85,000) ÷ 100,000 = 0.15，不是「低於」
+  assert.equal(level({ price: 100000, costPlusMgmt: 85000 }).level, 'manager')
+})
+
+test('以底價報價、實際毛利率 14.99…%：四捨五入後看起來是 15.00%，仍要加總經理（APV-02）', () => {
+  // 底價 = round(85,001 ÷ 0.85) = round(100,001.176…) = 100,001；毛利率 15,000 ÷ 100,001 = 0.149998…
+  const floor = 100001
+  assert.equal(priceAt({ price: floor, costPlusMgmt: 85001 }).margin_pct_2dp, '15.00')
+  const at = level({ price: floor, costPlusMgmt: 85001, floorPrice: floor })
+  assert.equal(at.level, 'manager_gm')
+  // 顯示文字不能寫成「15.00% 低於門檻 15%」：改寫未四捨五入的前幾位
+  assert.deepEqual(at.reasons, ['毛利率 14.9998…%（未四捨五入）低於門檻 15%；含稅 105,001 未達 2,000,000 → 業務主管＋總經理'])
+})
+
+test('低於公司底價但毛利率不低於門檻，只需主管，並註明兩者不同（APV-04）', () => {
+  // (230,000 − 190,000) ÷ 230,000 ≈ 17.39%；底價 250,000
+  const at = level({ price: 230000, costPlusMgmt: 190000, floorPrice: 250000 })
+  assert.equal(at.level, 'manager')
+  assert.deepEqual(at.reasons, [
+    '毛利率 17.39% 不低於門檻 15%；含稅 241,500 未達 2,000,000 → 只需業務主管',
+    '低於公司底價不等於低於毛利率門檻',
+  ])
+})
+
+test('兩個條件都達到；門檻照設定值，不寫死（APV-02、PRD 0.2）', () => {
+  // (2,000,000 − 1,800,000) ÷ 2,000,000 = 10%；含稅 2,100,000
+  assert.deepEqual(level({ price: 2000000, costPlusMgmt: 1800000 }).reasons,
+    ['毛利率 10.00% 低於門檻 15%；含稅 2,100,000 達 2,000,000 → 業務主管＋總經理'])
+  // 總經理在 W10 改成 20%、500,000：15% 的案子就要加總經理
+  const custom = levelOf({ price: 1000, costPlusMgmt: 850, thresholds: { margin_min: '0.2', gross_limit: 500000 } })
+  assert.equal(custom.level, 'manager_gm')
+  assert.deepEqual(custom.thresholds, { margin_min: '0.2', gross_limit: 500000 })
+  assert.deepEqual(custom.reasons, ['毛利率 15.00% 低於門檻 20%；含稅 1,050 未達 500,000 → 業務主管＋總經理'])
+})
+
+test('門檻缺少或格式不對就不判定，不用預設值代替（APV-02）', () => {
+  assert.throws(() => levelOf({ price: 1000, costPlusMgmt: 850 }))
+  assert.throws(() => levelOf({ price: 1000, costPlusMgmt: 850, thresholds: { margin_min: 'abc', gross_limit: 2000000 } }))
+  assert.throws(() => levelOf({ price: 1000, costPlusMgmt: 850, thresholds: { margin_min: '0.15', gross_limit: 0 } }))
+  assert.throws(() => levelOf({ price: 1000, costPlusMgmt: 850, thresholds: { margin_min: '1.2', gross_limit: 2000000 } }))
+  assert.throws(() => levelOf({ price: 0, costPlusMgmt: 850, thresholds: DEFAULT_THRESHOLDS }))
+  // 資料庫存的毛利率截到 20 位小數；門檻超過 20 位小數時兩邊可能判得不一樣，所以不接受
+  assert.throws(() => levelOf({ price: 1000, costPlusMgmt: 850, thresholds: { margin_min: '0.150000000000000000001', gross_limit: 2000000 } }))
+  assert.equal(levelOf({ price: 1000, costPlusMgmt: 850, thresholds: { margin_min: '0.15000000000000000001', gross_limit: 2000000 } }).level, 'manager_gm')
 })

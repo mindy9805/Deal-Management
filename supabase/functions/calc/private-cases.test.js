@@ -84,3 +84,53 @@ test('素材預算與匯入報價改價依 PRD 算例驗證（CALC-06、CALC-07�
   assert.equal(updated.margin_pct_1dp, margin)
   assert.equal(updated.below_floor, false)
 })
+
+// AC-03：以建議報價送核時的核准層級（APV-02～APV-04；設計 AC-11）。
+// 預期層級在 _private/驗收對照表.md 的 AC-03 表（案件名稱只在執行時讀出，不寫進 repo）；門檻用 APV-02 的 15%、2,000,000。
+const ac03Expected = () => {
+  const text = readFileSync(join(privateDir, '驗收對照表.md'), 'utf8')
+  const section = text.slice(text.indexOf('## AC-03'), text.indexOf('### 相關規則的驗證案例', text.indexOf('## AC-03')))
+  const expected = new Map()
+  for (const line of section.split('\n')) {
+    const cells = line.split('|').map((s) => s.trim())
+    if (cells.length < 5 || !/業務主管/.test(cells[3])) continue
+    const level = cells[3].includes('總經理') ? 'manager_gm' : 'manager'
+    const gross = /^[\d,]+/.test(cells[2]) ? Number(cells[2].match(/^[\d,]+/)[0].replaceAll(',', '')) : null
+    const group = cells[1].match(/（(.+)）/)
+    const names = group ? group[1].split('、') : [cells[1]]
+    for (const name of names) expected.set(name.trim(), { level, gross })
+  }
+  return expected
+}
+
+test('AC-03 以建議報價送核的核准層級（APV-02～APV-04）', { skip }, async (t) => {
+  const expected = ac03Expected()
+  const thresholds = { margin_min: '0.15', gross_limit: 2000000 }
+  const covered = cases.filter((c) => expected.has(c.id))
+  // AC-03 表列、而且有 AC-02 測試需求單的 11 件（表上另有一件沒有測試需求單，測不到；設計 AC-11）
+  assert.equal(covered.length, 11, 'AC-03 表列且有測試需求單的應是 11 件')
+  for (const c of covered) {
+    await t.test(`${c.id}`, () => {
+      const r = runCalc({ content: loadConfig(c.config_file), fieldValues: c.field_values })
+      assert.equal(r.ok, true, JSON.stringify(r.error))
+      const want = expected.get(c.id)
+      if (want.gross !== null) assert.equal(r.price_with_tax, want.gross, '含稅總價')
+      const got = engine.levelOf({ price: r.suggested_price, costPlusMgmt: r.cost_plus_mgmt, floorPrice: r.floor_price, thresholds })
+      assert.equal(got.level, want.level, got.reasons.join('／'))
+    })
+  }
+})
+
+test('PRD 預算報價低於底價、毛利率 15.63% 只需主管（APV-04）', { skip }, () => {
+  const prd = readFileSync(join(privateDir, 'PRD.md'), 'utf8')
+  const [budgetInWan, floorText] = prd.match(/預算 (\d+) 萬低於底價 ([\d,]+)/).slice(1)
+  const floor = Number(floorText.replaceAll(',', ''))
+  const quoteCase = cases.find((c) => c.expected.floor_price === floor)
+  const calc = runCalc({ content: loadConfig(quoteCase.config_file), fieldValues: quoteCase.field_values })
+  const got = engine.levelOf({
+    price: Number(budgetInWan) * 10000, costPlusMgmt: calc.cost_plus_mgmt, floorPrice: calc.floor_price,
+    thresholds: { margin_min: '0.15', gross_limit: 2000000 },
+  })
+  assert.equal(got.level, 'manager')
+  assert.equal(got.reasons[1], '低於公司底價不等於低於毛利率門檻')
+})
