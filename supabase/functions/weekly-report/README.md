@@ -16,7 +16,7 @@
 
 登入者呼叫時，標頭帶 `Authorization: Bearer <登入權杖>`。公司一律是登入者自己的公司；`client_code` 這類欄位不理。
 
-## 排程怎麼呼叫（Eric，e-4）
+## 排程怎麼呼叫（e-4，Hsuan 接手；設計 A-135）
 
 每天呼叫一次，三家一起處理：
 
@@ -25,16 +25,17 @@ select net.http_post(
   url     := '<專案網址>/functions/v1/weekly-report',
   headers := jsonb_build_object(
     'Content-Type', 'application/json',
+    'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'anon_key'),
     'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
   ),
   body    := '{"action":"daily"}'::jsonb
 );
 ```
 
-- 函式預設會檢查登入權杖（`verify_jwt`）：要嘛排程多帶 `Authorization: Bearer <公開金鑰>`，要嘛 Mindy 部署這個函式時關掉 `verify_jwt`。程式兩種都能接，由 Mindy 決定。
+- 函式預設會檢查登入權杖（`verify_jwt`），`supabase/config.jsonc` 沒有關掉，所以排程要多帶 `Authorization: Bearer <公開金鑰>`（Vault 的 `anon_key`，和假日表排程同一個），只帶 `x-cron-secret` 會被 Edge 閘道擋下。
 - `CRON_SECRET` 由 Mindy 放進函式密鑰與 Vault（`docs/寄信出口.md`）。密鑰沒設定或不相同，一律回 403。
 - 逐家做兩件事：
-  1. **每天檢查**：照基準日算快到期、已過期、違規，在函式的執行紀錄（Supabase 後台 Edge Functions → Logs）寫一行。結果不存表。
+  1. **每天檢查**：照基準日算報價快到期、已過期、違規（QUOTE-03、QUOTE-04、STG-04），以及追問逾期、今天到期（FUP-04，和 W01、週報用同一套追問分類），在函式的執行紀錄（Supabase 後台 Edge Functions → Logs）寫一行。結果不存表。追問讀取出錯時，那一家當天整行寫「失敗」。
   2. **基準日的星期等於這一家設定的產出日**才產出週報並寄出。同一家、同一個基準日已經有週報就整份不動，所以排程重跑不會重複寄；寄失敗也不會自動重寄（FUP-08）。
 - 一家失敗不影響其他家：回傳的 `results` 每家一列，失敗的有 `error`，執行紀錄也會寫「失敗」。
 
@@ -42,7 +43,7 @@ select net.http_post(
 
 ```json
 { "ok": true, "results": [
-  { "client_code": "…", "base_date": "2026-10-14", "counts": { "expiring": 3, "expired": 1, "violation": 1 }, "generated": true, "sent": true, "mail_error": null }
+  { "client_code": "…", "base_date": "2026-10-14", "counts": { "expiring": 3, "expired": 1, "violation": 1, "followup_overdue": 3, "followup_due_today": 1 }, "generated": true, "sent": true, "mail_error": null }
 ] }
 ```
 
