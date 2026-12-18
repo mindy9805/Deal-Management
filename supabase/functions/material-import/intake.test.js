@@ -267,3 +267,20 @@ test('既有案件還沒匯入：不歸戶、不開新案，說明原因；匯�
 test('一直有人在改就停下來，不會無限重試', async () => {
   await assert.rejects(matching({ stale: 99 }).run(), /同時/)
 })
+
+test('一次 26 份，分批接著跑完（TECH-03）', async () => {
+  const s = setup()
+  for (let i = 1; i <= 26; i++) await s.send(`筆記_某${i}_1007.txt`, `範例食品 第 ${i} 份`)
+  const done = []
+  for (let i = 0; i < 7; i++) done.push((await s.run()).processed)
+  assert.deepEqual(done, [5, 5, 5, 5, 5, 1, 0])
+  assert.equal(s.t.aiCalls, 26)
+  assert.ok(s.states().every((x) => x === 'identified'))
+})
+
+test('呼叫端給了「最晚幾點可以開新的一份」，超過就不再開始（TECH-03）', async () => {
+  const s = setup({ answer: (_q, t) => { t.ms += 25_000; return { companies: [], contact: null } } })
+  for (let i = 1; i <= 5; i++) await s.send(...note(i))
+  assert.equal((await s.run({ startBy: 30_000 })).processed, 2) // 0、25 秒開始的做完，50 秒時已超過
+  assert.equal((await s.run({ startBy: 30_000 })).processed, 0) // 時間已經過了，一份都不開
+})

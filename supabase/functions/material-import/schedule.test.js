@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { runBatch } from './intake.js'
 import { handleScheduled } from './schedule.js'
 
 const SECRET = 'cron-secret-example'
@@ -189,4 +190,31 @@ test('index.ts 只多一個排程分支，沒有排程標頭時照原本的登�
   // 原本的登入檢查還在，而且在排程分支之後仍然存在
   assert.match(code, /沒有登入身分，請先登入或在頁首選身分/)
   assert.ok(code.indexOf('handleScheduled(') < code.indexOf('db.whoami('), '排程分支在登入檢查之前，且不經過登入身分')
+})
+
+test('AI 很慢時，每日補跑第 70 秒後不開新的一份，整次在 150 秒內；剩下的下次做完（TECH-03）', async () => {
+  let ms = 0
+  const starts = []
+  const rows = Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, status: 'parsed', attempts: 0, kind: 'note', content: { text: `第 ${i} 份` } }))
+  const left = () => rows.filter((r) => r.status === 'parsed')
+  const store = { waiting: async (n) => left().slice(0, n), update: async (row, patch) => Object.assign(row, patch) }
+  const mine = {
+    store, cache: {}, lock: async () => 'lease', unlock: async () => {}, profile: async () => ({ code: 'T1', staff: [], domain: 't1.example.test' }),
+    remaining: async () => left().length, settleBatches: async () => {},
+  }
+  const ai = { askJson: async () => { starts.push(ms); ms += 29_000; return { output: { companies: [], contact: null } } } }
+  const once = async () => {
+    ms = 0
+    starts.length = 0
+    await handleScheduled({
+      db: { listClients: async () => ['T1'], forClient: () => mine }, secret: SECRET, expected: SECRET,
+      makeAi: () => ai, log: () => {}, now: () => ms, steps: { runBatch, matchAll: async () => ({}) },
+    })
+  }
+  await once()
+  assert.deepEqual(starts, [0, 29_000, 58_000])
+  assert.ok(ms <= 150_000)
+  assert.equal(left().length, 9)
+  for (let i = 0; i < 3; i++) await once()
+  assert.equal(left().length, 0)
 })

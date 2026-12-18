@@ -5,7 +5,9 @@
 // 公司只從資料庫列出，不採用呼叫者傳的值（PERM-02）；紀錄只寫公司、數量與停止原因，不寫素材內容與檔名（TECH-03）。
 import { matchAll, runBatch } from './intake.js'
 
-const BUDGET_MS = 110_000 // 整個呼叫共用；150 秒上限留 40 秒給最慢的一次 AI 與歸戶（TECH-03）
+const BUDGET_MS = 110_000 // 整個呼叫共用；超過就不再處理下一家（TECH-03）
+// 最晚幾秒還可以開新的一份：150 秒上限，扣掉一份最慢兩次 AI（認人、可疑信檢查各 30 秒），再留 20 秒給讀檔、寫資料庫與歸戶（TECH-03）
+const ITEM_START_LIMIT_MS = 70_000
 
 // 比對密鑰：先各自取雜湊值再比，不洩漏猜對了幾個字（同 weekly-report）
 async function same(a, b) {
@@ -43,7 +45,7 @@ export async function handleScheduled({ db, secret, expected, makeAi, log = cons
       let stop
       // 每一批之前先看還剩幾份，沒有就不呼叫處理步驟，省一次空跑
       while (now() - start < budgetMs && (await mine.remaining()) > 0) {
-        const r = await steps.runBatch({ store: mine.store, ai, client })
+        const r = await steps.runBatch({ store: mine.store, ai, client, now, startBy: start + ITEM_START_LIMIT_MS })
         processed += r.processed ?? 0
         if (r.stop) { stop = r.stop; break } // busy（AI 忙線）、config（沒設定）：不是素材的問題，這一家先停
         if (!r.processed) break // 沒有可處理的了

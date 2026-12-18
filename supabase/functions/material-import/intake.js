@@ -84,7 +84,8 @@ const GAVE_UP = {
 }
 
 // 處理下一批。回傳 { processed }，提早停下時多 stop（busy、config）
-export async function runBatch({ store, ai, client, now = Date.now, log = console.error }) {
+// startBy：呼叫端給的「最晚幾點可以開新的一份」（每日排程用，TECH-03）；沒給就只看這一批自己的 60 秒
+export async function runBatch({ store, ai, client, now = Date.now, log = console.error, startBy = Infinity }) {
   const start = now()
   let processed = 0
   // 開始一步之前先記「又試一次」。就算函式被平台中止、來不及記錯誤，也會算進三次，不會永遠卡在同一份（TECH-03）
@@ -94,7 +95,7 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
     return null
   }
   for (const waiting of await store.waiting(BATCH_SIZE)) {
-    if (now() - start > START_LIMIT_MS) break
+    if (now() - start > START_LIMIT_MS || now() > startBy) break
     processed++
     let row = waiting
     let step = row.status === 'pending' ? 'read' : 'ai'
