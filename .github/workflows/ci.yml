@@ -1,6 +1,6 @@
-# 發布前的自動測試（TECH-04）：任何分支推上來都跑，測試沒過就紅叉、不打包。
-# 這一版（e-3a）只測試，不部署；部署仍由 deploy.yml 在 main 上做。
-# 之後（e-3d，要 Mindy 同意）改成：main 上測試通過後才呼叫 deploy.yml。
+# 自動測試與部署（TECH-04）：任何分支推上來都跑測試，沒過就紅叉、不打包。
+# 只有 main 而且測試通過，才呼叫 deploy.yml 部署 Supabase 與 GitHub Pages。
+# 要手動重新部署：Actions → CI → Run workflow（分支選 main），一樣先跑測試。
 #
 # 需要的密鑰（由 Mindy 在 GitHub Settings → Secrets and variables → Actions 輸入）：
 #   PRIVATE_FILES_TGZ_B64  兩份產業設定檔＋試用客戶設定，打包後轉成文字（步驟見 .agentflow/e-3 的說明，Mindy 手上有）
@@ -14,9 +14,10 @@ on:
 permissions:
   contents: read
 
+# main 上不中斷正在跑的那一次：部署到一半被取消，資料庫和函式可能只更新一部分
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
@@ -46,8 +47,27 @@ jobs:
       - run: npm run lint
       - name: 自動測試（node --test，自動找全部測試檔）
         run: node --test
+      # 列級權限、異動紀錄、匯入等資料庫測試（PERM-02）：在 GitHub 機器上開一套全新的 Supabase
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: 啟動測試用資料庫
+        run: supabase start
+      - name: 資料庫測試（supabase test db）
+        run: supabase test db
+
       - name: 確認能打包
         run: npm run build
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
