@@ -40,7 +40,9 @@ export async function loadTodo(store, token, who, baseDate) {
   const { official, custom } = await store.calendar(token, who.client.code, start, shiftDay(baseDate, 370))
   const items = []
   const unassigned = []
-  const swapped = new Set((data.swaps ?? []).map((row) => row.case_id))
+  // SEC-03：案件 → 換窗口狀態；有一封還沒查證就算待查證，確認換了的不列
+  const swapped = new Map()
+  for (const row of data.swaps ?? []) if (row.contact_decision !== 'changed' && swapped.get(row.case_id) !== 'pending') swapped.set(row.case_id, row.contact_decision === 'kept' ? 'kept' : 'pending')
 
   for (const c of cases) {
     const requirement = requirementByCase.get(c.id)
@@ -59,7 +61,7 @@ export async function loadTodo(store, token, who, baseDate) {
     for (const { kind, date, note } of followupKinds({ c, last, requirement, days, baseDate, official, custom })) {
       if (kind === 'reply_pending') add(kind, { sent_on: date, page: 'w04' })
       else if (kind === 'due_unknown') add(kind, { sent_on: last.sent_on, due_date: date, page: 'w05' })
-      else if (kind === 'phone') add(kind, { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), note: (swapped.has(c.id) ? [c.contact_name, '換窗口待查證，原電話到進件匣看'] : [c.contact_name, requirement.contact_phone]).filter(Boolean).join(' '), page: 'w05' }) // SEC-03
+      else if (kind === 'phone') add(kind, { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), note: (swapped.has(c.id) ? [c.contact_name, swapped.get(c.id) === 'kept' ? '原電話到進件匣看' : '換窗口待查證，原電話到進件匣看'] : [c.contact_name, requirement.contact_phone]).filter(Boolean).join(' '), page: 'w05' }) // SEC-03
       else add(kind, { sent_on: last.sent_on, due_date: date, missing: labels, page: 'w05', note, can_remind: kind === 'overdue' && last.kind !== 'overdue' })
     }
     if (requirement?.status === 'pending') add('requirement', { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), page: 'w04' })

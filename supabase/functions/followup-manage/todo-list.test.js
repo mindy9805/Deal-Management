@@ -106,4 +106,8 @@ test('SEC-03：換窗口還沒查證的案件，電話補件那一列不顯示�
   const hidden = (await load({ ...data, swaps: [{ case_id: 'T-2' }] })).items[0].note
   assert.ok(!hidden.includes('02-0000-0000'))
   assert.match(hidden, /換窗口待查證/)
+  assert.match(hidden, /到進件匣看/)
+  const kept = (await load({ ...data, swaps: [{ case_id: 'T-2', contact_decision: 'kept' }] })).items[0].note
+  assert.equal(kept, '某窗口 原電話到進件匣看')
+  assert.equal((await load({ ...data, swaps: [{ case_id: 'T-2', contact_decision: 'changed' }] })).items[0].note, '某窗口 02-0000-0000')
 })

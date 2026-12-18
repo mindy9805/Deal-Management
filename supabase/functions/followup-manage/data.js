@@ -63,8 +63,11 @@ export function createFollowupData(options) {
     // FUP-01、REQ-13：只比對採用來源，讓信件排除確實由有爭議的合計拆出的約值。
     conflicts: (token, versionId) => versionId ? rows(token, 'conflicts', { select: 'field_code,resolved_at,adopted', requirement_version_id: `eq.${versionId}`, order: 'field_code.asc,id.asc' }) : [],
     hasSuspicious: async (token, caseId) => Boolean(await first(token, 'materials', { case_id: `eq.${caseId}`, suspicious: 'eq.true', select: 'id' })),
-    // SEC-03：有沒有還沒查證的換窗口要求
-    pendingSwap: async (token, caseId) => Boolean(await first(token, 'materials', { case_id: `eq.${caseId}`, contact_change: 'not.is.null', contact_decision: 'is.null', select: 'id' })),
+    // SEC-03：換窗口要求的狀態。有一封還沒查證是 pending；查完有按「不換」的是 kept；沒有要求或已確認換了是 null
+    swapState: async (token, caseId) => {
+      const decisions = (await all(token, 'materials', { case_id: `eq.${caseId}`, contact_change: 'not.is.null', select: 'contact_decision', order: 'id.asc' })).map((row) => row.contact_decision)
+      return decisions.includes(null) ? 'pending' : decisions.includes('kept') ? 'kept' : null
+    },
     calcReady: (token, caseId) => rest('rpc/calc_ready', { token, body: { p_case_id: caseId } }),
     rounds: (token, caseId) => all(token, 'followups', { case_id: `eq.${caseId}`, select: followupFields, order: 'seq.desc,id.desc' }),
     log: (token, refId) => readDeliveryLog({ ...options, token, refId }),
@@ -99,8 +102,8 @@ export function createFollowupData(options) {
         first(token, 'holidays', { select: 'date', order: 'date.desc' }),
         // CALC-09：只有業務主管的待辦要看試算失敗；新的在前，每案取第一筆
         role === 'manager' ? all(token, 'calc_results', { ...client, select: 'id,case_id,industry_config_id,status,error', order: 'created_at.desc,id.desc' }) : [],
-        // SEC-03：換窗口還沒查證的案件，待辦上不給需求單的電話
-        all(token, 'materials', { ...client, contact_change: 'not.is.null', contact_decision: 'is.null', case_id: 'not.is.null', select: 'case_id', order: 'id.asc' }),
+        // SEC-03：有換窗口要求、又沒確認換的案件，待辦上不給需求單的電話
+        all(token, 'materials', { ...client, contact_change: 'not.is.null', case_id: 'not.is.null', select: 'case_id,contact_decision', order: 'id.asc' }),
       ])
       const activeName = configNameOf((await first(token, 'clients', { code: `eq.${scope.code}`, select: 'config_file' }))?.config_file)
       return { cases, followups, requirements, people, configs, suspicious, confirmations, officialEnd: officialEnd?.date, activeName, calcs, swaps }

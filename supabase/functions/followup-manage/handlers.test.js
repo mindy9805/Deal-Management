@@ -11,7 +11,7 @@ import { shiftDay } from './workdays.js'
 
 const defaultFields = [{ code: 'date', name: '預計開工日' }, { code: 'budget', name: '預算' }]
 
-function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields }, gmailError = null, swapPending = false } = {}) {
+function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields }, gmailError = null, swap = null } = {}) {
   const caseRow = { id: 'case', case_no: 'T1-001', client_code: 'T1', contact_name: '林測試', contact_email: noContact ? null : 'window@client.example.test', status: '待補資料' }
   const owner = { id: 'owner', name: '測試業務', active: true, email: 't1-sales@example.test' }
   caseRow.owner_person_id = owner.id
@@ -34,7 +34,7 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
     rounds: async () => [...drafts].reverse(),
     mode: async () => mode,
     hasSuspicious: async () => flagged,
-    pendingSwap: async () => swapPending,
+    swapState: async () => swap,
     config: async () => cfg,
     conflicts: async () => conflicts,
     calendar: async () => ({ official: allDays, custom: new Set() }),
@@ -304,7 +304,7 @@ test('FUP-08：Gmail 拒收時只試一次、不自動重寄；這封不算已�
 })
 
 test('SEC-03、FLOW-03：換窗口還沒查證，自動寄出也改成預覽、收件人不變、不給需求單的電話', async () => {
-  const system = setup({ mode: 'auto', swapPending: true })
+  const system = setup({ mode: 'auto', swap: 'pending' })
   system.version.field_values = { contact_phone: { value: '0900-000-000' } }
   const { preview } = (await system.run('begin')).body
   assert.equal(preview.mode, 'preview')
@@ -315,6 +315,21 @@ test('SEC-03、FLOW-03：換窗口還沒查證，自動寄出也改成預覽、�
   assert.deepEqual([view.swap_pending, view.contact_change, view.phone, view.contact_email], [true, true, null, 'window@client.example.test'])
 })
 
+test('SEC-03：按「不換」之後電話繼續藏，寄出方式回到原本的設定', async () => {
+  const system = setup({ mode: 'auto', swap: 'kept' })
+  system.version.field_values = { contact_phone: { value: '0900-000-000' } }
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.swap_pending, view.swap_kept, view.contact_change, view.phone], [false, true, false, null])
+})
+
+test('SEC-03：換窗口的狀態：有一封還沒查就是待查證；全部查完、有「不換」的是不換；確認換了就沒事', async () => {
+  const stateOf = (decisions) => createFollowupData({ url: 'http://db.example.test', anonKey: 'a', serviceKey: 's', fetcher: async () => ({ ok: true, status: 200, json: async () => decisions.map((contact_decision) => ({ contact_decision })) }) }).swapState('t', 'case-1')
+  assert.equal(await stateOf([]), null)
+  assert.equal(await stateOf(['changed']), null)
+  assert.equal(await stateOf(['kept']), 'kept')
+  assert.equal(await stateOf(['kept', null]), 'pending')
+})
+
 test('SEC-03：沒有待查證的換窗口時，電話照常顯示', async () => {
   const system = setup()
   system.version.field_values = { contact_phone: { value: '0900-000-000' } }
@@ -322,14 +337,14 @@ test('SEC-03：沒有待查證的換窗口時，電話照常顯示', async () =>
   assert.deepEqual([view.swap_pending, view.phone], [false, '0900-000-000'])
 })
 
-test('SEC-03：只查「還沒查證」的換窗口（W05 與 W01 兩邊）', async () => {
+test('SEC-03：W05 與 W01 只查自己這案、這家的換窗口要求', async () => {
   const urls = []
   const db = createFollowupData({ url: 'http://db.example.test', anonKey: 'a', serviceKey: 's', fetcher: async (u) => { urls.push(u); return { ok: true, status: 200, json: async () => [] } } })
-  assert.equal(await db.pendingSwap('t', 'case-1'), false)
+  assert.equal(await db.swapState('t', 'case-1'), null)
   await db.todo('t', { code: 'T1' }, 'sales')
   const asked = urls.filter((u) => u.pathname.endsWith('/materials') && u.searchParams.has('contact_change'))
   assert.equal(asked.length, 2)
-  for (const u of asked) assert.deepEqual([u.searchParams.get('contact_change'), u.searchParams.get('contact_decision')], ['not.is.null', 'is.null'])
+  for (const u of asked) assert.equal(u.searchParams.get('contact_change'), 'not.is.null')
   assert.equal(asked[0].searchParams.get('case_id'), 'eq.case-1')
   assert.equal(asked[1].searchParams.get('client_code'), 'eq.T1')
 })

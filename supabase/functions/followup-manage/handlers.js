@@ -21,9 +21,9 @@ function roundState(round, requirement, days, baseDate, calendar) {
 }
 
 async function caseContext(store, token, who, caseRow, settings) {
-  const [requirement, rounds, owner, configured, suspicious, swapPending] = await Promise.all([
+  const [requirement, rounds, owner, configured, suspicious, swap] = await Promise.all([
     store.requirement(token, caseRow.id), store.rounds(token, caseRow.id), store.owner(token, caseRow.owner_person_id),
-    store.mode(token, caseRow.client_code), store.hasSuspicious(token, caseRow.id), store.pendingSwap(token, caseRow.id),
+    store.mode(token, caseRow.client_code), store.hasSuspicious(token, caseRow.id), store.swapState(token, caseRow.id),
   ])
   const last = rounds.find((row) => row.sent_on)
   const draft = rounds.find((row) => row.status === 'draft' && row.seq === (last?.seq ?? 0) + 1)
@@ -35,6 +35,8 @@ async function caseContext(store, token, who, caseRow, settings) {
   const newAddress = String(requirement?.field_values?.contact_email?.value ?? '').trim().toLowerCase()
   const confirmedAddress = String(caseRow.contact_email ?? '').trim().toLowerCase()
   // SEC-03、FLOW-03：換窗口還沒查證成立，一律先預覽；收件人仍是案件上原本的信箱
+  const swapPending = swap === 'pending'
+  const swapKept = swap === 'kept'
   const contactChange = swapPending || Boolean(newAddress && newAddress !== confirmedAddress)
     || conflicts.some((row) => row.field_code === 'contact_email' && !row.resolved_at)
   const days = reminderDays(config)
@@ -43,7 +45,7 @@ async function caseContext(store, token, who, caseRow, settings) {
   const dueNote = uncoveredNote(settings.base_date, due, calendar.official) // FUP-09
   const canEdit = who.role === 'sales' && owner?.active && owner.id === who.person.id && !closed(caseRow)
   const currentLog = draft ? await store.log(token, draft.id) : null
-  return { caseRow, settings, requirement, owner, rounds, draft, last, currentLog, configured, suspicious, swapPending, contactChange, config, conflicts, calendar, days, tracking, due, dueNote, canEdit }
+  return { caseRow, settings, requirement, owner, rounds, draft, last, currentLog, configured, suspicious, swapPending, swapKept, contactChange, config, conflicts, calendar, days, tracking, due, dueNote, canEdit }
 }
 
 function viewOf(c, ready) {
@@ -51,15 +53,15 @@ function viewOf(c, ready) {
   const letter = makeLetter(c)
   const canAsk = Boolean(canEdit && requirement && config && letter.missing.length)
   const claimActive = draft?.send_claimed_at && Date.parse(draft.send_claimed_at) > Date.now() - 15 * 60 * 1000
-  // SEC-03：查證前，需求單上的電話可能是寫信的人給的，不顯示
-  const phone = c.swapPending ? null : requirement?.field_values?.contact_phone?.value ?? requirement?.field_values?.phone?.value ?? null
+  // SEC-03：查證前和按「不換」之後，需求單上的電話可能是寫信的人給的，不顯示
+  const phone = c.swapPending || c.swapKept ? null : requirement?.field_values?.contact_phone?.value ?? requirement?.field_values?.phone?.value ?? null
   return {
     case_no: caseRow.case_no, customer_name: caseRow.customer_name, stage: caseRow.stage,
     contact_name: caseRow.contact_name, contact_email: caseRow.contact_email, phone, owner: owner?.name ?? null,
     owner_assigned: Boolean(owner?.active), owner_email: owner?.email ?? null, config_name: config?.config_name ?? null,
     can_edit: Boolean(canEdit), requirement_version: requirement?.version_no ?? null, locked: ready?.ready !== true,
     base_date: settings.base_date, test_mailbox: settings.test_mailbox, configured: c.configured,
-    suspicious: c.suspicious, contact_change: c.contactChange, swap_pending: c.swapPending, workdays: days, due_date: due, due_note: c.dueNote,
+    suspicious: c.suspicious, contact_change: c.contactChange, swap_pending: c.swapPending, swap_kept: c.swapKept, workdays: days, due_date: due, due_note: c.dueNote,
     missing: letter.missing, approximate: letter.approximate, conflicts: letter.conflicts,
     can_start: canAsk && (!last || tracking.status === 'replied'),
     can_remind: Boolean(canEdit && tracking.status === 'overdue' && last.kind !== 'overdue' && (canAsk || last.is_imported)),
