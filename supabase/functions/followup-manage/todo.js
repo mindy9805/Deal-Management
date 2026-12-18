@@ -1,6 +1,7 @@
 // PRD 18.5、RPT-03：今日待辦從目前公司已存在的資料組成，工作天判定與 W05 共用。
-import { addWorkdays, shiftDay, trackingStatus } from './workdays.js'
-import { reminderDays, replyPending, vacationMessage } from './rules.js'
+import { followupKinds } from './classify.js'
+import { shiftDay } from './workdays.js'
+import { reminderDays } from './rules.js'
 
 function firstBy(rows, key) {
   const result = new Map()
@@ -52,23 +53,12 @@ export async function loadTodo(store, token, who, baseDate) {
     if (!c.owner_person_id && who.role === 'manager') {
       unassigned.push({ ...scope, id: c.id, lead_status: requirement?.lead_status ?? null, status: c.status })
     }
-    if (last?.replied_on) {
-      if (replyPending(last, requirement)) add('reply_pending', { sent_on: last.replied_on, page: 'w04' })
-    } else if (last) {
-      const due = last.due_date ?? addWorkdays(last.sent_on, days, official, custom)
-      const status = trackingStatus(due, baseDate, official, custom)
-      if (status === 'overdue' || status === 'due_today') {
-        add(status, {
-          sent_on: last.sent_on, due_date: due, missing: labels, page: 'w05',
-          note: status === 'overdue' ? vacationMessage(c.note, baseDate) : null,
-          can_remind: status === 'overdue' && last.kind !== 'overdue',
-        })
-      } else if (status === 'due_unknown') {
-        add('due_unknown', { sent_on: last.sent_on, due_date: due, page: 'w05' })
-      }
-    }
-    if (c.owner_person_id && !c.contact_email && requirement?.lead_status === 'missing') {
-      add('phone', { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), note: [c.contact_name, requirement.contact_phone].filter(Boolean).join(' '), page: 'w05' })
+    // 追問與電話補件的判斷和週報共用（classify.js）
+    for (const { kind, date, note } of followupKinds({ c, last, requirement, days, baseDate, official, custom })) {
+      if (kind === 'reply_pending') add(kind, { sent_on: date, page: 'w04' })
+      else if (kind === 'due_unknown') add(kind, { sent_on: last.sent_on, due_date: date, page: 'w05' })
+      else if (kind === 'phone') add(kind, { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), note: [c.contact_name, requirement.contact_phone].filter(Boolean).join(' '), page: 'w05' })
+      else add(kind, { sent_on: last.sent_on, due_date: date, missing: labels, page: 'w05', note, can_remind: kind === 'overdue' && last.kind !== 'overdue' })
     }
     if (requirement?.status === 'pending') add('requirement', { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), page: 'w04' })
     if (c.stage === '議價') add('negotiation', { page: 'w06' })
