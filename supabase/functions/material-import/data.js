@@ -32,6 +32,8 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
       const one = (rows) => rows?.[0] ?? null
       const get = async (filter) => one(await rest(`materials?select=*&${mine}&${filter}`))
       const object = (path, init) => fetch(`${url}/storage/v1/object/materials/${path}`, init)
+      // 還要後端做的：沒讀完、沒認完，或還沒做可疑檢查的客戶來信（步驟 8 R-1；前端 view-core.js 的 isUnfinished 同一套）
+      const todo = `or=(status.in.(pending,parsed),and(kind.eq.email,screened_at.is.null,status.in.(identified,done)),and(kind.eq.email,screened_at.is.null,status.eq.skipped,skip_reason.eq.auto_reply))&storage_path=not.is.null`
 
       const store = {
         findBySha: (sha) => get(`sha256=eq.${sha}`),
@@ -40,22 +42,26 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
         insert: async (row) => one(await rest('materials?on_conflict=client_code,sha256', { method: 'POST', body: { ...row, client_code: code }, prefer: 'resolution=ignore-duplicates,return=representation' })),
         // 狀態和讀出來時不一樣就不改，回 null：兩邊同時處理時後到的不會蓋掉先到的
         update: async (row, patch) => one(await rest(`materials?${mine}&id=eq.${row.id}&status=eq.${row.status}`, { method: 'PATCH', body: patch, prefer: 'return=representation' })),
-        waiting: (limit) => rest(`materials?select=*&${mine}&status=in.(pending,parsed)&storage_path=not.is.null&order=created_at,id&limit=${limit}`),
+        waiting: (limit) => rest(`materials?select=*&${mine}&${todo}&order=created_at,id&limit=${limit}`),
         // 歸戶要看的資料（INT-02～INT-05）：還沒定案的素材、還沒記到備註的自動回覆、案件、別名；
         // 再加上已經定案、指紋相同的信，後來才上傳的才認得出是重複
         async loadForMatch() {
-          const columns = 'id,kind,file_name,material_date,material_time,status,skip_reason,assign_status,content,identity,dedupe_key'
-          const [waiting, replies, cases, aliases] = await Promise.all([
+          const columns = 'id,kind,file_name,material_date,material_time,status,skip_reason,assign_status,content,identity,dedupe_key,suspicious,contact_change,screened_at'
+          const [identified, replies, cases, aliases, swaps] = await Promise.all([
             rest(`materials?select=${columns}&${mine}&status=eq.identified`),
             rest(`materials?select=${columns}&${mine}&status=eq.skipped&skip_reason=eq.auto_reply&case_id=is.null`),
             rest(`cases?select=id,customer_name,contact_name,contact_email,status&${mine}`),
             rest(`company_aliases?select=canonical_name,alias&${mine}`),
+            // 換窗口信提到、還沒查證成立的信箱（SEC-03）
+            rest(`materials?select=contact_change&${mine}&contact_change=not.is.null&or=(contact_decision.is.null,contact_decision.eq.kept)`),
           ])
+          // 還沒做可疑檢查的來信先不歸戶（步驟 8 R-1）
+          const waiting = identified.filter((m) => m.kind !== 'email' || m.screened_at)
           const materials = [...waiting, ...replies]
           const keys = [...new Set(materials.map((m) => m.dedupe_key).filter(Boolean))]
           const ids = new Set(materials.map((m) => m.id))
           const same = keys.length ? await rest(`materials?select=id,dedupe_key&${mine}&status=in.(done,skipped)&duplicate_of=is.null&dedupe_key=in.(${keys.join(',')})`) : []
-          return { materials, settled: same.filter((m) => !ids.has(m.id)), cases, aliases }
+          return { materials, settled: same.filter((m) => !ids.has(m.id)), cases, aliases, blockedEmails: swaps.flatMap((s) => s.contact_change.emails ?? []) }
         },
         // 一個交易寫完；回 false 代表讀完之後案件或素材被別人改過，要重讀
         saveMatch: (plan, seenCases) => rest('rpc/save_intake_matches', { method: 'POST', body: { p_client_code: code, p_seen_cases: seenCases, p_plan: plan } }),
@@ -81,7 +87,7 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
         cache,
         startBatch: async (personId, total) => one(await rest('material_batches', { method: 'POST', body: { client_code: code, uploaded_by_person_id: personId, total }, prefer: 'return=representation' })).id,
         hasBatch: async (id) => (await rest(`material_batches?select=id&${mine}&id=eq.${enc(id)}`)).length === 1,
-        remaining: async () => (await rest(`materials?select=id&${mine}&status=in.(pending,parsed)&storage_path=not.is.null`)).length,
+        remaining: async () => (await rest(`materials?select=id&${mine}&${todo}`)).length,
 
         // 讀檔、認人與歸戶要用的公司資料：網域、同事姓名（歸戶只看在職的，INT-06）、基準日（CORE-05，從設定資料表讀，不寫死）
         async profile() {

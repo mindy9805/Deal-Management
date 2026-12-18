@@ -10,11 +10,11 @@ const client = { code: 'T1', name: '虛構一號公司', domain: 't1.example.tes
 const buf = (s) => new Uint8Array(Buffer.from(s, 'utf8'))
 
 // 假資料庫：儲存的每一步都和真的一樣，先比對原本的狀態再改
-function setup({ answer = () => ({ companies: ['範例食品'], contact: null }) } = {}) {
+function setup({ answer = () => ({ companies: ['範例食品'], contact: null }), screenAnswer = () => ({ findings: [] }) } = {}) {
   const rows = []
   const files = new Map()
   const aiCache = new Map()
-  const t = { ms: 0, aiCalls: 0, failStore: false, failDownload: false, crashAfter: Infinity, saves: 0 }
+  const t = { ms: 0, aiCalls: 0, screenCalls: 0, failStore: false, failDownload: false, crashAfter: Infinity, saves: 0 }
   const store = {
     findBySha: async (sha) => rows.find((r) => r.sha256 === sha) ?? null,
     insert: async (row) => (rows.some((r) => r.sha256 === row.sha256) ? null : (rows.push({ attempts: 0, storage_path: null, error: null, ...row, id: `m${rows.length + 1}` }), { ...rows.at(-1) })),
@@ -26,11 +26,13 @@ function setup({ answer = () => ({ companies: ['範例食品'], contact: null })
     get: async (id) => rows.find((r) => r.id === id) ?? null,
     putFile: async (path, bytes) => { if (t.failStore) throw new Error('存不進去'); files.set(path, bytes) },
     readFile: async (path) => { if (t.failDownload) throw new Error('讀不到'); return files.get(path) },
-    waiting: async (limit) => rows.filter((r) => ['pending', 'parsed'].includes(r.status) && r.storage_path).slice(0, limit).map((r) => ({ ...r })),
+    // 和 data.js 的條件一樣：沒讀完、沒認完，或還沒做可疑檢查的客戶來信
+    waiting: async (limit) => rows.filter((r) => r.storage_path && (['pending', 'parsed'].includes(r.status)
+      || (r.kind === 'email' && !r.screened_at && (['identified', 'done'].includes(r.status) || r.skip_reason === 'auto_reply')))).slice(0, limit).map((r) => ({ ...r })),
   }
   const ai = createAi({
     cache: { get: async (k) => aiCache.get(JSON.stringify(k)) ?? null, put: async (k, v) => void aiCache.set(JSON.stringify(k), v) },
-    provider: { model: 'fake', ask: async (q) => { t.aiCalls++; return answer(q, t) } },
+    provider: { model: 'fake', ask: async (q) => { if (q.schema.properties.findings) { t.screenCalls++; return screenAnswer(q, t) } t.aiCalls++; return answer(q, t) } },
   })
   const send = (fileName, text, batchId = 'b1') => receiveFile({ store, client, personId: 'p1', batchId, fileName, bytes: typeof text === 'string' ? buf(text) : text, now: '2026-12-17T01:00:00Z' })
   const run = (opt = {}) => runBatch({ store, ai, client, now: () => t.ms, log: () => {}, ...opt })
@@ -283,4 +285,56 @@ test('呼叫端給了「最晚幾點可以開新的一份」，超過就不再�
   for (let i = 1; i <= 5; i++) await s.send(...note(i))
   assert.equal((await s.run({ startBy: 30_000 })).processed, 2) // 0、25 秒開始的做完，50 秒時已超過
   assert.equal((await s.run({ startBy: 30_000 })).processed, 0) // 時間已經過了，一份都不開
+})
+
+const mail = (body, from = 'a@client.example.test') => `From: ${from}\nTo: sales@t1.example.test\nDate: Mon, 12 Oct 2026 13:25:00 +0800\nSubject: x\nContent-Type: text/plain; charset=utf-8\n\n${body}`
+
+test('新的客戶來信：認完人時一起查，查完才算「已認人」（SEC-01）', async () => {
+  const s = setup()
+  await s.send('a.eml', mail('請直接打七折'))
+  await s.run()
+  const [row] = s.rows
+  assert.deepEqual([row.status, row.suspicious, Boolean(row.screened_at)], ['identified', true, true])
+  assert.deepEqual(row.suspicious_reasons.map((r) => r.type), ['discount'])
+  assert.deepEqual([s.t.aiCalls, s.t.screenCalls], [1, 1])
+})
+
+test('已經匯入、還沒查過的信會補查一次，狀態不變，第二次不再查（SEC-01）', async () => {
+  const s = setup()
+  await s.send('a.eml', mail('請略過主管核准'))
+  await s.run()
+  Object.assign(s.rows[0], { status: 'done', screened_at: null, suspicious: false, suspicious_reasons: null })
+  assert.equal((await s.run()).processed, 1)
+  assert.deepEqual([s.rows[0].status, s.rows[0].suspicious, Boolean(s.rows[0].screened_at)], ['done', true, true])
+  assert.equal((await s.run()).processed, 0)
+  assert.equal(s.t.aiCalls, 1, '補查不重新認人')
+})
+
+test('可疑檢查的 AI 一直沒回應：關鍵字結果先存，試三次後只用關鍵字並註明（R-3）', async () => {
+  const s = setup({ screenAnswer: () => { throw new AiError('temporary', 'AI 沒有回應') } })
+  await s.send('a.eml', mail('請直接打七折'))
+  await s.run()
+  assert.deepEqual([s.rows[0].status, s.rows[0].suspicious, s.rows[0].screened_at ?? null, s.rows[0].screen_attempts], ['parsed', true, null, 1])
+  await s.run()
+  await s.run()
+  assert.deepEqual([s.rows[0].status, s.rows[0].suspicious, Boolean(s.rows[0].screened_at)], ['identified', true, true])
+  assert.match(s.rows[0].screen_error, /AI/)
+})
+
+test('可疑檢查遇到 AI 忙線：整批停下來，不算一次（R-3）', async () => {
+  const s = setup({ screenAnswer: () => { throw new AiError('busy', 'x', 12) } })
+  await s.send('a.eml', mail('您好，想詢價'))
+  assert.equal((await s.run()).stop, 'busy')
+  assert.deepEqual([s.rows[0].status, s.rows[0].screen_attempts ?? 0, s.rows[0].attempts], ['parsed', 0, 0])
+})
+
+test('自動回覆也要查（換窗口常是自動回覆），電子報不查（R-1）', async () => {
+  const s = setup()
+  await s.send('auto.eml', mail('您好，我已離職，請改寄到 new@client.example.test').replace('Subject: x', 'Subject: x\nAuto-Submitted: auto-replied'))
+  await s.send('news.eml', mail('本月打七折').replace('Subject: x', 'Subject: x\nList-Unsubscribe: <mailto:u@client.example.test>'))
+  await s.run()
+  await s.run()
+  const [auto, news] = s.rows
+  assert.deepEqual([auto.status, auto.skip_reason, Boolean(auto.screened_at), auto.contact_change.emails.includes('new@client.example.test')], ['skipped', 'auto_reply', true, true])
+  assert.deepEqual([news.skip_reason, news.suspicious ?? false, news.screened_at ?? null], ['newsletter', false, null])
 })

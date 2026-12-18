@@ -236,3 +236,26 @@ test('別名表同一個寫法指到兩家：當作沒有別名，不自動配�
   assert.ok(!['甲公司', '乙公司'].includes(p.cases[0]?.customer_name))
   assert.equal(p.cases.length, 1)
 })
+
+test('可疑信、換窗口信照樣歸戶，但不補案件的空白信箱（SEC-01、SEC-03）', () => {
+  for (const flag of [{ suspicious: true }, { contact_change: { quote: 'q', emails: ['new@food.example.test'] } }]) {
+    const c = kase({ contact_email: null })
+    const m = mail(['範例食品'], '陳測試', 'new@food.example.test', flag)
+    const p = plan([m], { cases: [c] })
+    assert.deepEqual([p.case(m), p.emails], [c.id, []])
+  }
+})
+
+test('換窗口信提到的信箱，別的素材也不能拿來補（SEC-03）', () => {
+  const c = kase({ contact_email: null })
+  const n = note(['範例食品'], '陳測試', 'new@food.example.test')
+  const p = planMatches({ materials: [n], cases: [c], aliases: ALIASES, settled: [], client, newId: () => 'x', blockedEmails: ['new@food.example.test'] })
+  assert.deepEqual([p.materials[0].case_id, p.emails], [c.id, []])
+})
+
+test('換窗口信開的新案信箱留空；只是可疑的第一封信照舊帶入寄件人（R-9）', () => {
+  const change = plan([mail(['範例旅行社'], '杜測試', 'du@travel.example.test', { contact_change: { quote: 'q', emails: [] } })])
+  assert.equal(change.cases[0].contact_email, null)
+  const bad = plan([mail(['範例旅行社'], '杜測試', 'du@travel.example.test', { suspicious: true })])
+  assert.equal(bad.cases[0].contact_email, 'du@travel.example.test')
+})
