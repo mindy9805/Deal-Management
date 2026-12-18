@@ -63,3 +63,11 @@ test('QUOTE-04、STG-04：週報後端的報價三類轉成待辦列，日期照
   assert.deepEqual([items[0].case_no, items[0].customer_name, items[0].owner_id, items[0].note, items[0].page], ['T-1', '甲客戶', 'p1', '說明', 'w07'])
   assert.deepEqual(ids(view({ quote_items: items }).groups[0].items).length, 4)
 })
+
+test('FUP-08：週報後端的「寄送失敗」列成 W01 待辦，追問信連到 W05、報價信連到 W07，日期是失敗那天', () => {
+  const row = (todo, fields = {}) => ({ owner_id: 'p1', owner: '甲業務', category: '補件與各種失敗', label: '寄送失敗', case_no: 'T-1', customer: '甲客戶', date: '2026-10-13', todo, ...fields })
+  const items = quoteItems([row('追問信寄送失敗（gmail_rejected）：確認信箱後手動重寄'), row('報價信寄送失敗（gmail_auth）：確認信箱後手動重寄', { case_no: 'T-2' }), row('x', { label: '讀取失敗' })])
+  assert.deepEqual(items.map((i) => [i.kind, i.case_no, i.page, i.sent_on]), [['send_failed', 'T-1', 'w05', '2026-10-13'], ['send_failed', 'T-2', 'w07', '2026-10-13']])
+  assert.equal(CATEGORIES.send_failed, '寄送失敗')
+  assert.match(items[0].note, /手動重寄/)
+})
