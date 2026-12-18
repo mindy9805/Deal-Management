@@ -64,11 +64,8 @@ function SalesTasks({ data, role, personId, scope, onScope }) {
           <h2 className="app-h2">待指派新案（{unassigned.length}）</h2>
           {unassigned.length > 0 ? <DataTable caption="待指派新案" columns={['案件', '客戶', '判定', '提醒', '動作']} rows={unassigned.map((item) => ({
             key: item.id, cells: [item.case_no, item.customer_name, <Tag key="lead" text={item.lead_status === 'missing' ? '待補資料' : item.lead_status === 'lead' ? '線索' : '待整理'} />,
-              item.suspicious ? <StatusTag key="flag" kind="warning">{'可疑信：' + item.suspicious}</StatusTag> : '—',
-              <div key="action" className="app-actions">
-                <Button to={pathOf('w03')}>到案件清單指派</Button>
-                {item.suspicious && <Button kind="text" to={pathOf('w02')}>看可疑信</Button>}
-              </div>],
+              item.suspicious ? <span key="flag"><StatusTag kind="danger">可疑信</StatusTag> {item.suspicious}</span> : '—',
+              <Button key="action" to={pathOf('w03')}>到案件清單指派</Button>],
           }))} /> : <p className="app-muted">目前沒有待指派案件。</p>}
           {data.calendar_pending && <p className="cd-notice"><StatusTag kind="info">{data.calendar_pending + ' 年假日表待確認'}</StatusTag> <Button to={pathOf('w10') + '?tab=holidays'}>前往設定</Button></p>}
         </section>
