@@ -5,7 +5,7 @@ import Button from '../components/Button.jsx'
 import DataTable from '../components/DataTable.jsx'
 import { StatusTag, Tag } from '../components/StatusTag.jsx'
 import { useFollowupData, useQuoteTodos } from '../features/followups/api.js'
-import { CATEGORIES, todoView } from '../features/followups/todo-view.js'
+import { CATEGORIES, fitsRole, todoView } from '../features/followups/todo-view.js'
 import { dateShort } from '../lib/format.js'
 import { pathOf } from '../lib/roles.js'
 import { useSession } from '../lib/session.js'
@@ -31,9 +31,19 @@ function TodoScreen({ role, personId }) {
   return (
     <PageFrame page="w01" title={title} subtitle={data ? '依基準日 ' + dateShort(data.base_date) + ' 計算' : undefined}>
       {!data ? <p className="app-muted" role={loading ? 'status' : 'alert'}>{loading ? '正在讀取今日待辦…' : result?.error}</p>
-        : role === 'gm' ? <ManagementActions items={data.actions} />
-          : <SalesTasks data={{ ...data, quote_items: quotes.items }} quotes={quotes} role={role} personId={personId} scope={scope} onScope={setScope} />}
+        : !fitsRole(data, role) ? <IdentityChanged />
+          : role === 'gm' ? <ManagementActions items={data.actions} />
+            : <SalesTasks data={{ ...data, quote_items: quotes.items }} quotes={quotes} role={role} personId={personId} scope={scope} onScope={setScope} />}
     </PageFrame>
+  )
+}
+
+// DEMO-02：重新整理後，頁首身分和內容會一起換成目前的身分
+function IdentityChanged() {
+  return (
+    <p className="cd-notice" role="alert">
+      <StatusTag kind="warning">身分已在別處切換</StatusTag> 請重新整理再看今日待辦。 <Button onClick={() => window.location.reload()}>重新整理</Button>
+    </p>
   )
 }
 

@@ -35,6 +35,10 @@ const urgency = (a, b) => (priority.get(a.kind) ?? 99) - (priority.get(b.kind) ?
   || String(a.due_date ?? '').localeCompare(String(b.due_date ?? ''))
   || a.case_no.localeCompare(b.case_no)
 
+// DEMO-02：展示帳號的身分各視窗共用。別處切換後，後端照新身分回資料（總經理是 actions，業務與主管是 items），
+// 和這個畫面的角色對不上就不能拿來畫。
+export const fitsRole = (todo, role) => Array.isArray(role === 'gm' ? todo.actions : todo.items)
+
 export function todoView({ data, role, personId, scope }) {
   // PERM-03：業務預設看自己的，可切到全公司
   const mine = role === 'sales' && scope === 'mine'
