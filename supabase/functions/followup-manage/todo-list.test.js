@@ -83,3 +83,16 @@ test('APV-01～APV-03：總經理看到可代核、待加核和待覆核；只�
     ['g1', '試算參數覆核', 'w10'],
   ])
 })
+
+test('設定檔錯誤列在匯入者（業務主管）的今日待辦，業務看不到（CALC-09、PERM-04）', async () => {
+  const data = {
+    cases: [make('T-1')],
+    calcs: [{ case_id: 'T-1', status: 'failed', industry_config_id: 'g1', error: { sheet: '計價項目', row: 4, code: 'x', reason: '公式錯', problems: [] } }],
+    configs: [{ id: 'g1', config_name: '某設定', version_no: 2, imported_by_person_id: 'm1' }],
+    people: [{ id: 'm1', name: '某主管', system_role: 'manager', active: true }],
+  }
+  const ask = (role, id) => loadTodo(salesStore(data), 'token', { role, person: { id }, client: { code: 'X' } }, BASE)
+  assert.deepEqual((await ask('manager', 'm1')).config_failures.map((r) => [r.case_no, r.config, r.where]), [['T-1', '某設定 v2', '計價項目第 4 列 x']])
+  assert.deepEqual((await ask('manager', 'm2')).config_failures, [])
+  assert.deepEqual((await ask('sales', 'p1')).config_failures, [])
+})

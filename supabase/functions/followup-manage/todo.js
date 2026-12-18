@@ -1,4 +1,5 @@
 // PRD 18.5、RPT-03：今日待辦從目前公司已存在的資料組成，工作天判定與 W05 共用。
+import { configFailureRows } from '../calc/config-failure.js'
 import { followupKinds } from './classify.js'
 import { shiftDay } from './workdays.js'
 import { reminderDays } from './rules.js'
@@ -68,6 +69,8 @@ export async function loadTodo(store, token, who, baseDate) {
   const calendarYear = Number(officialEnd?.slice(0, 4))
   return {
     base_date: baseDate, items, unassigned,
+    // CALC-09：試算撞到設定檔錯誤的案件，只給匯入那一版的業務主管（匯入者不在就給全部主管）
+    config_failures: who.role === 'manager' ? configFailureRows({ cases, calcs: data.calcs ?? [], configs, people }, who.person?.id) : [],
     calendar_pending: who.role === 'manager' && calendarYear && !confirmations.some((row) => row.year === calendarYear) ? calendarYear : null,
     // QUOTE-04：步驟 7 可供應同樣的案件、期限與動作欄位，W01 用同一個分組和表格。
     quote_items: [],
