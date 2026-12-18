@@ -23,6 +23,9 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
     // 目前是誰（展示帳號＝頁首切換的身分，DEMO-02）
     whoami: (token) => rest('rpc/whoami', { method: 'POST', body: {}, headers: { apikey: anonKey, Authorization: `Bearer ${token}` } }).catch(() => null),
 
+    // 排程逐家處理要用的公司清單（e-4b；INT-11）。只列代碼；之後每個讀寫都經過 forClient(code)
+    listClients: async () => (await rest('clients?select=code&order=code')).map((r) => r.code),
+
     // 以下都只碰這一家
     forClient(code) {
       const mine = `client_code=eq.${enc(code)}`
