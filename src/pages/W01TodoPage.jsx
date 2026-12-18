@@ -5,16 +5,11 @@ import Button from '../components/Button.jsx'
 import DataTable from '../components/DataTable.jsx'
 import { StatusTag, Tag } from '../components/StatusTag.jsx'
 import { useFollowupData } from '../features/followups/api.js'
+import { CATEGORIES, todoView } from '../features/followups/todo-view.js'
 import { dateShort } from '../lib/format.js'
 import { pathOf } from '../lib/roles.js'
 import { useSession } from '../lib/session.js'
 
-const categories = {
-  violation: '違規', overdue: '追問逾期', due_today: '今天到期', quote_expired: '已過期報價', quote_due: '快到期報價',
-  reply_pending: '已回覆，待更新需求單', phone: '業務電話補件', due_unknown: '期限待確認',
-  suspicious: '可疑信', requirement: '待確認需求單', negotiation: '議價中',
-}
-const priority = new Map(Object.keys(categories).map((kind, index) => [kind, index]))
 const actionText = { reply_pending: '更新需求單', requirement: '去確認', negotiation: '去改價', phone: '電話補件' }
 const dated = new Set(['overdue', 'due_today', 'quote_expired', 'quote_due', 'reply_pending', 'due_unknown'])
 
@@ -49,19 +44,7 @@ function ManagementActions({ items }) {
 }
 
 function SalesTasks({ data, role, personId, scope, onScope }) {
-  const mine = role === 'sales' && scope === 'mine'
-  const items = [...data.items, ...data.quote_items]
-    .filter((item) => !mine || item.owner_id === personId)
-    .sort((a, b) => (priority.get(a.kind) ?? 99) - (priority.get(b.kind) ?? 99) || String(a.due_date ?? '').localeCompare(String(b.due_date ?? '')) || a.case_no.localeCompare(b.case_no))
-  const groups = new Map()
-  const metricKinds = ['overdue', 'due_today', 'reply_pending', 'phone']
-  for (const item of items) {
-    if (role === 'manager' && !item.owner_id) continue // 主管的未指派案件只列在「待指派新案」。
-    const key = mine ? personId : item.owner_id
-    if (!groups.has(key)) groups.set(key, { name: mine ? null : item.owner ?? '待指派', items: [] })
-    groups.get(key).items.push(item)
-  }
-  const sortedGroups = [...groups.values()].sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'zh-TW'))
+  const { groups, counts, unassigned } = todoView({ data, role, personId, scope })
 
   return (
     <div className="app-stack">
@@ -72,22 +55,25 @@ function SalesTasks({ data, role, personId, scope, onScope }) {
         </div>
       )}
       <section className="app-metrics" aria-label="待辦摘要">
-        {metricKinds.map((kind) => {
-          const count = items.filter((item) => item.kind === kind).length
-          return <div className="cd-card cd-metric" key={kind}><small>{categories[kind]}</small><strong className="app-num">{count}</strong></div>
-        })}
+        {Object.entries(counts).map(([kind, count]) => (
+          <div className="cd-card cd-metric" key={kind}><small>{CATEGORIES[kind]}</small><strong className="app-num">{count}</strong></div>
+        ))}
       </section>
       {role === 'manager' && (
         <section className="app-stack-sm">
-          <h2 className="app-h2">待指派新案（{data.unassigned.length}）</h2>
-          {data.unassigned.length > 0 ? <DataTable caption="待指派新案" columns={['案件', '客戶', '判定', '動作']} rows={data.unassigned.map((item) => ({
+          <h2 className="app-h2">待指派新案（{unassigned.length}）</h2>
+          {unassigned.length > 0 ? <DataTable caption="待指派新案" columns={['案件', '客戶', '判定', '提醒', '動作']} rows={unassigned.map((item) => ({
             key: item.id, cells: [item.case_no, item.customer_name, <Tag key="lead" text={item.lead_status === 'missing' ? '待補資料' : item.lead_status === 'lead' ? '線索' : '待整理'} />,
-              <Button key="action" to={pathOf('w03')}>到案件清單指派</Button>],
+              item.suspicious ? <StatusTag key="flag" kind="warning">{'可疑信：' + item.suspicious}</StatusTag> : '—',
+              <div key="action" className="app-actions">
+                <Button to={pathOf('w03')}>到案件清單指派</Button>
+                {item.suspicious && <Button kind="text" to={pathOf('w02')}>看可疑信</Button>}
+              </div>],
           }))} /> : <p className="app-muted">目前沒有待指派案件。</p>}
           {data.calendar_pending && <p className="cd-notice"><StatusTag kind="info">{data.calendar_pending + ' 年假日表待確認'}</StatusTag> <Button to={pathOf('w10') + '?tab=holidays'}>前往設定</Button></p>}
         </section>
       )}
-      {sortedGroups.length > 0 ? sortedGroups.map((group) => <TaskGroup key={group.items[0].owner_id ?? 'unassigned'} group={group} editable={role === 'sales'} personId={personId} />) : (
+      {groups.length > 0 ? groups.map((group) => <TaskGroup key={group.key} group={group} editable={role === 'sales'} personId={personId} />) : (
         <p className="cd-empty">這個範圍目前沒有案件待辦。</p>
       )}
       {data.quote_items.length === 0 && (
@@ -104,7 +90,7 @@ function TaskGroup({ group, editable, personId }) {
   return (
     <section className="app-stack-sm">
       <h2 className="app-h2">{group.name || '我的待辦'}</h2>
-      {Object.entries(categories).map(([kind, title]) => {
+      {Object.entries(CATEGORIES).map(([kind, title]) => {
         const rows = group.items.filter((item) => item.kind === kind)
         if (!rows.length) return null
         const dates = dated.has(kind)
