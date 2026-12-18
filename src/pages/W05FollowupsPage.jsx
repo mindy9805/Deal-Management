@@ -121,6 +121,7 @@ function FollowupScreen({ caseNo, openPhone }) {
                   <h2 className="app-h3">追問期限</h2>
                   <p>{view.workdays ? '寄出後 ' + view.workdays + ' 個工作天' : '追問工作天待設定'}</p>
                   <p>{view.due_date ? '今天寄出，' + dateShort(view.due_date) + ' 到期' : '期限待確認'}</p>
+                  {view.due_note && <p className="app-sm"><StatusTag kind="warning">{view.due_note}</StatusTag></p>}
                 </section>
                 <div className="app-stack-sm">
                   {view.waiting_on_send && <p className="cd-notice">寄出結果待確認，請重新整理查看。</p>}
@@ -136,6 +137,7 @@ function FollowupScreen({ caseNo, openPhone }) {
                 </div>
               </div>
             </div>
+            {view.tracking_note && <p className="cd-notice">{'目前這封的到期日：' + view.tracking_note}</p>}
             {view.vacation && <p className="cd-notice">{view.vacation}</p>}
             {view.history.length > 0 && (
               <section className="app-stack-sm">

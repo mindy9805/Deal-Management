@@ -258,3 +258,13 @@ test('FUP-07：只回一部分，更新需求單後寄下一封，到期日從�
   const { view } = (await system.run('view')).body
   assert.deepEqual([view.tracking, view.can_record_reply, view.history.map((row) => row.status)], ['waiting', true, ['waiting', 'replied']])
 })
+
+test('FUP-09：W05 的到期日超出假日表時照樣算，並帶「假日表未涵蓋」註記', async () => {
+  // 測試用假日表到 2026-11-14；11/12 寄出、3 個工作天：11/13、11/16、11/17
+  const { run } = setup({ baseDate: '2026-11-12' })
+  const { view } = (await run('view')).body
+  assert.equal(view.due_date, '2026-11-17')
+  assert.equal(view.due_note, '假日表未涵蓋 2026-11-15～2026-11-17，只排除週末')
+  const covered = (await setup().run('view')).body.view
+  assert.equal(covered.due_note, null)
+})
