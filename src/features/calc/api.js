@@ -35,11 +35,11 @@ export async function loadW06({ client, caseNo, whoPersonId }) {
   const requirement = requirements.data[0] ?? null
   const calc = calcs.data[0] ?? null
   const quoteIds = quotes.data.map((q) => q.id)
-  // 設定檔：只讀名稱、版號與「需求欄位」（找預算欄用），不讀公式（CORE-01）
+  // 設定檔：只讀名稱、版號、匯入人（CALC-09 通知誰）與「需求欄位」（找預算欄用），不讀公式（CORE-01）
   const configId = requirement?.industry_config_id ?? caseRow.industry_config_id
   const [config, approvals] = await Promise.all([
     configId
-      ? client.from('industry_configs').select('id,config_name,version_no,fields:content->fields').eq('id', configId).maybeSingle()
+      ? client.from('industry_configs').select('id,config_name,version_no,imported_by_person_id,fields:content->fields').eq('id', configId).maybeSingle()
       : { data: null, error: null },
     quoteIds.length
       ? client.from('approvals').select('id,quote_id,step,decision,reason,approver_person_id,decided_at,is_imported').in('quote_id', quoteIds)

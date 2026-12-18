@@ -291,6 +291,9 @@ export default function W06View(props) {
           <strong>{showText(err.reason)}</strong>
         </p>
         {!isBlank(err.where) && <p>發生位置：{err.where}</p>}
+        {view.notify_manager && (
+          <p>請通知匯入設定檔的業務主管{view.notify_manager.name ? ` ${view.notify_manager.name}` : ''}修正設定檔，重新匯入後再試算。</p>
+        )}
         {view.newer_config && (
           <p>
             設定檔已有新版，請到需求單按「重新整理需求單」，確認後再試算。{' '}

@@ -303,3 +303,20 @@ test('試算失敗是設定檔的錯、而且已有新的生效版：提示到�
   assert.equal(of({ activeConfigId: null }), false)
   assert.equal(of({ activeConfigId: 'cfg-9', calc: okCalc }), false)
 })
+
+test('試算失敗是設定檔的錯：顯示要通知匯入設定檔的業務主管與姓名；缺欄位不顯示（CALC-09，步驟 8 AC-3）', () => {
+  const imported = { ...config, imported_by_person_id: 'p-m' }
+  const withManager = [...people, { id: 'p-m', name: '範例主管', system_role: 'manager' }]
+  const failed = (error) => ({ id: 'calc-3', status: 'failed', requirement_version_id: 'req-1', industry_config_id: 'cfg-1', inputs: {}, error })
+  const badFormula = { reason: '公式錯', sheet: '計價項目', row: 4, problems: [{ sheet: '計價項目' }] }
+  const of = (calc, over = {}) => buildW06View({ caseRow, people: withManager, requirement, config: imported, calc, ...over }).view.notify_manager
+  assert.deepEqual(of(failed(badFormula)), { name: '範例主管' })
+  assert.equal(of(failed({ reason: '缺數量', sheet: '需求欄位', missing_fields: ['guests'], problems: [{ sheet: '需求欄位' }] })), null)
+  assert.equal(of(okCalc), null)
+  // 匯入的人沒記或不在名單：仍提醒，但不寫名字
+  assert.deepEqual(of(failed(badFormula), { config: config }), { name: null })
+  // 已經有修好的新版：改提示重新整理需求單，不再請人通知主管
+  assert.equal(of(failed(badFormula), { activeConfigId: 'cfg-9' }), null)
+  // 失敗時用的不是畫面讀到的這一版：不猜是誰匯入的
+  assert.deepEqual(of({ ...failed(badFormula), industry_config_id: 'cfg-0' }), { name: null })
+})
