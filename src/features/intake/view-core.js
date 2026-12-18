@@ -14,7 +14,10 @@ export const statusOf = (m) => STATUS[isWaiting(m) ? 'waiting' : m.status] ?? { 
 export const tabOf = (m) => (isWaiting(m) ? 'assign' : ['skipped', 'failed'].includes(m.status) ? m.status : 'result')
 
 // 還有事要後端做的：沒讀完、沒認完，或認完還沒歸戶。沒存到檔案的那種要人再上傳，不算
-export const isUnfinished = (m) => (['pending', 'parsed'].includes(m.status) && Boolean(m.storage_path)) || (m.status === 'identified' && !m.assign_status)
+export const isUnfinished = (m) => (['pending', 'parsed'].includes(m.status) && Boolean(m.storage_path)) || (m.status === 'identified' && !m.assign_status) || needsScreen(m)
+// 客戶來信還沒做可疑檢查（SEC-01）；和後端 material-import/data.js 的條件一樣
+const needsScreen = (m) => m.kind === 'email' && m.screened_at === null && Boolean(m.storage_path)
+  && (['identified', 'done'].includes(m.status) || (m.status === 'skipped' && m.skip_reason === 'auto_reply'))
 
 // 轉寄信用客戶原信的日期，標明「原信」，不會和轉寄日搞混
 export function dateText(m) {

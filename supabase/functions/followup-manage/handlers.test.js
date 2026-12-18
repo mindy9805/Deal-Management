@@ -6,6 +6,7 @@ import { recipientsOf } from '../_shared/mail/message.js'
 import { buildRequirement } from '../requirement/rules/build.js'
 import { FICTION } from '../requirement/rules/fiction.fixture.js'
 import { handleFollowup } from './handlers.js'
+import { createFollowupData } from './data.js'
 import { shiftDay } from './workdays.js'
 
 const defaultFields = [{ code: 'date', name: '預計開工日' }, { code: 'budget', name: '預算' }]
@@ -257,4 +258,13 @@ test('FUP-07：只回一部分，更新需求單後寄下一封，到期日從�
   assert.equal((await system.run('send', sendArgs(preview))).body.due_date, '2026-10-19')
   const { view } = (await system.run('view')).body
   assert.deepEqual([view.tracking, view.can_record_reply, view.history.map((row) => row.status)], ['waiting', true, ['waiting', 'replied']])
+})
+
+test('W01 的可疑信只查還沒按「已處理」的（SEC-01）', async () => {
+  const urls = []
+  const db = createFollowupData({ url: 'http://db.example.test', anonKey: 'a', serviceKey: 's', fetcher: async (u) => { urls.push(u); return { ok: true, status: 200, json: async () => [] } } })
+  await db.todo('t', { code: 'T1' }, 'sales')
+  const asked = urls.find((u) => u.pathname.endsWith('/materials'))
+  assert.equal(asked.searchParams.get('suspicious_handled_at'), 'is.null')
+  assert.equal(asked.searchParams.get('client_code'), 'eq.T1')
 })

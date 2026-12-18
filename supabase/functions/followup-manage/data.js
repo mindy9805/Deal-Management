@@ -91,7 +91,8 @@ export function createFollowupData(options) {
         all(token, 'requirement_versions', { ...client, select: 'id,case_id,industry_config_id,version_no,status,missing,lead_status,contact_phone:field_values->contact_phone->>value', order: 'version_no.desc,id.asc' }),
         all(token, 'people', { ...client, select: 'id,name', order: 'name.asc,id.asc' }),
         all(token, 'industry_configs', { ...client, select: 'id,config_name,status,reminders:content->reminders', order: 'id.asc' }),
-        all(token, 'materials', { ...client, suspicious: 'eq.true', case_id: 'not.is.null', select: 'id,case_id,file_name', order: 'id.asc' }),
+        // SEC-01：標了「已處理」的不再列待辦
+        all(token, 'materials', { ...client, suspicious: 'eq.true', suspicious_handled_at: 'is.null', case_id: 'not.is.null', select: 'id,case_id,file_name', order: 'id.asc' }),
         rows(token, 'holiday_confirmations', { ...client, select: 'year' }),
         first(token, 'holidays', { select: 'date', order: 'date.desc' }),
       ])

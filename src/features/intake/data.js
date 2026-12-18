@@ -5,7 +5,7 @@ import { supabase } from '../../lib/supabase.js'
 import { readableError, useRows } from '../settings/data.js'
 import { isUnfinished, nextStep, uploadSummary } from './view-core.js'
 
-const COLUMNS = 'id,batch_id,file_name,storage_path,kind,material_date,material_time,status,error,identity,uploaded_at,author:content->>author,forwarded_by:content->forwarded_by,missing_original:content->missing_original,skip_reason,duplicate_of,case_id,assign_status,assign_reason,assigned_by:people!materials_assigned_by_person_id_fkey(name)'
+const COLUMNS = 'id,batch_id,file_name,storage_path,kind,material_date,material_time,status,error,identity,uploaded_at,author:content->>author,forwarded_by:content->forwarded_by,missing_original:content->missing_original,skip_reason,duplicate_of,case_id,assign_status,assign_reason,assigned_by:people!materials_assigned_by_person_id_fkey(name),screened_at,screen_error,suspicious,suspicious_reasons,suspicious_handled_at,suspicious_handled_memo,contact_change,handled_by:people!materials_suspicious_handled_by_person_id_fkey(name)'
 const CASES = 'id,case_no,customer_name,contact_name,status,is_imported,owner_person_id'
 
 async function call(clientCode, action, body, headers = {}) {
@@ -116,5 +116,12 @@ export function useIntake(clientCode) {
     resume()
   }
 
-  return { rows, cases: cases.rows, error: list.error ?? cases.error, loading: list.loading || cases.loading, assign, busy, problem, summary, upload, resume, retry }
+  // 可疑信「已處理」（SEC-01）：資料庫檢查是不是負責業務並留紀錄
+  const handle = async (id, memo) => {
+    const { error } = await supabase.rpc('mark_suspicious_handled', { p_material_id: id, p_memo: memo })
+    if (error) throw new Error(readableError(error))
+    reload()
+  }
+
+  return { rows, cases: cases.rows, error: list.error ?? cases.error, loading: list.loading || cases.loading, assign, handle, busy, problem, summary, upload, resume, retry }
 }
