@@ -1,6 +1,7 @@
 // 素材匯入：讀寫資料庫與素材儲存區（INT-11、TECH-03、PERM-02、NFR-05）。
 // 用 fetch 呼叫，不加套件（和 config-import 一樣）。身分用登入者的權杖確認過，才用管理金鑰讀寫；
 // 管理金鑰不受列級權限限制，所以這裡每一個讀寫都帶 client_code，公司只從身分來。
+import { materialText } from './other-case.js'
 const enc = encodeURIComponent
 const LEASE_SECONDS = 170 // 比後端函式最長 150 秒多一點；當掉時過了就自動失效（設計 R-12）
 
@@ -62,6 +63,14 @@ export function createDb({ url, anonKey, serviceKey, fetch = globalThis.fetch })
           const ids = new Set(materials.map((m) => m.id))
           const same = keys.length ? await rest(`materials?select=id,dedupe_key&${mine}&status=in.(done,skipped)&duplicate_of=is.null&dedupe_key=in.(${keys.join(',')})`) : []
           return { materials, settled: same.filter((m) => !ids.has(m.id)), cases, aliases, blockedEmails: swaps.flatMap((s) => s.contact_change.emails ?? []) }
+        },
+        // INT-09：每個案件最早歸進去的那份素材，給 AI 比「是不是另一案」。只讀這一家（PERM-02）
+        async caseReferences(caseIds) {
+          if (!caseIds.length) return new Map()
+          const rows = await rest(`materials?select=case_id,kind,content,material_date,material_time,file_name&${mine}&status=eq.done&case_id=in.(${caseIds.map(enc).join(',')})&order=material_date.asc.nullslast,material_time.asc.nullsfirst,file_name.asc`)
+          const refs = new Map()
+          for (const m of rows) if (!refs.has(m.case_id)) refs.set(m.case_id, materialText(m))
+          return refs
         },
         // 一個交易寫完；回 false 代表讀完之後案件或素材被別人改過，要重讀
         saveMatch: (plan, seenCases) => rest('rpc/save_intake_matches', { method: 'POST', body: { p_client_code: code, p_seen_cases: seenCases, p_plan: plan } }),

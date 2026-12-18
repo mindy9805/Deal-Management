@@ -264,3 +264,25 @@ test('別的換窗口信提到、還沒查證的信箱，開新案也不帶入�
   const p = planMatches({ materials: [mail(['範例旅行社'], '杜測試', 'new@travel.example.test')], cases: [], aliases: ALIASES, settled: [], client, newId: () => 'x', blockedEmails: ['new@travel.example.test'] })
   assert.equal(p.cases[0].contact_email, null)
 })
+
+test('INT-09：AI 判定對到的進行中案件是另一個活動或案場 → 不自動歸戶，列待指定歸戶、原因「可能是另一案」，不補信箱', () => {
+  const c = kase({ contact_email: null })
+  const m = mail(['範例食品'], '陳測試', 'chen@food.example.test')
+  const finding = { new_quote: '三號店', case_quote: '二號店' }
+  const p = planMatches({ materials: [m], cases: [c], aliases: ALIASES, settled: [], client, newId: () => 'n1', otherCase: new Map([[`${m.id}|${c.id}`, finding]]) })
+  const row = p.materials[0]
+  assert.deepEqual([row.status, row.assign_status, row.case_id, row.assign_reason.code], ['identified', 'pending', null, 'maybe_other_case'])
+  assert.deepEqual(row.assign_reason.candidates.map((x) => x.case_id), [c.id], '原案件列為候選，業務可以一鍵歸回去')
+  assert.match(row.assign_reason.message, /三號店/)
+  assert.deepEqual([p.emails, p.cases], [[], []], '不補信箱、不自己開新案，由業務決定')
+})
+
+test('INT-09：AI 沒標的、對到已結案的、這次才開的新案，照原規則（已結案仍直接開新案）', () => {
+  const c = kase()
+  const m = mail(['範例食品'], '陳測試', 'chen@food.example.test')
+  assert.equal(plan([m], { cases: [c] }).of(m).case_id, c.id)
+  const closed = kase({ status: '已成交' })
+  const m2 = mail(['範例食品'], '陳測試', 'chen@food.example.test')
+  const p2 = planMatches({ materials: [m2], cases: [closed], aliases: ALIASES, settled: [], client, newId: () => 'n1', otherCase: new Map([[`${m2.id}|${closed.id}`, { new_quote: 'x', case_quote: 'y' }]]) })
+  assert.deepEqual([p2.materials[0].case_id, p2.cases.length], ['n1', 1])
+})

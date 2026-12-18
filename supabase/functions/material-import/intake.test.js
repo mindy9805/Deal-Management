@@ -266,6 +266,52 @@ test('既有案件還沒匯入：不歸戶、不開新案，說明原因；匯�
   assert.deepEqual(await matching().run(), {})
 })
 
+// INT-09：對到原本的進行中案件時，先問 AI 是不是另一案（other-case.test.js 測判斷，這裡測流程）
+function otherCaseFlow({ reply = () => ({ different: true, new_quote: '三號店也想裝潢', case_quote: '二號店裝潢' }), refs = { c1: '二號店裝潢，11 月開工' }, cases } = {}) {
+  const t = { saved: [], asked: [] }
+  const material = { id: 'm1', kind: 'note', status: 'identified', assign_status: null, skip_reason: null, dedupe_key: null, file_name: '筆記_某甲_1007.txt', material_date: '2026-10-07', material_time: null, content: { text: '範例食品陳小姐：三號店也想裝潢', author: '某甲' }, identity: { companies: ['範例食品'], contact: '陳小姐', email: null, email_ambiguous: false } }
+  const store = {
+    loadForMatch: async () => ({ materials: [material], settled: [], cases: cases ?? [{ id: 'c1', customer_name: '範例食品', contact_name: '陳測試', contact_email: null, status: '進行中' }], aliases: [] }),
+    caseReferences: async (ids) => new Map(ids.filter((id) => refs[id]).map((id) => [id, refs[id]])),
+    saveMatch: async (plan) => { t.saved.push(plan); return true },
+  }
+  const ai = createAi({ cache: { get: async () => null, put: async () => {} }, provider: { model: 'fake', ask: async (q) => { t.asked.push(q); return reply(q) } } })
+  const run = (withAi = true) => matchAll({ store, client: { ...client, activeStaff: ['王某甲'] }, newId: () => 'new1', ...(withAi ? { ai } : {}) })
+  return { t, run, row: () => t.saved.at(-1).materials[0] }
+}
+
+test('INT-09：AI 判定是另一案 → 存成待指定歸戶、原因「可能是另一案」，原案件當候選', async () => {
+  const s = otherCaseFlow()
+  await s.run()
+  assert.equal(s.t.asked.length, 1)
+  assert.match(s.t.asked[0].text, /二號店裝潢/)
+  assert.deepEqual([s.row().assign_status, s.row().case_id, s.row().assign_reason.code], ['pending', null, 'maybe_other_case'])
+})
+
+test('INT-09：AI 說不是、AI 出錯、案件沒有原本的素材、沒給 AI，都照原規則自動歸戶，不卡流程', async () => {
+  for (const [name, s, asked] of [
+    ['AI 說不是', otherCaseFlow({ reply: () => ({ different: false, new_quote: '', case_quote: '' }) }), 1],
+    ['AI 出錯', otherCaseFlow({ reply: () => { throw new AiError('quota', '額度用完') } }), 1],
+    ['原案件沒有素材可比', otherCaseFlow({ refs: {} }), 0],
+  ]) {
+    await s.run()
+    assert.deepEqual([s.row().status, s.row().case_id], ['done', 'c1'], name)
+    assert.equal(s.t.asked.length, asked, name)
+  }
+  const none = otherCaseFlow()
+  await none.run(false)
+  assert.deepEqual([none.row().case_id, none.t.asked.length], ['c1', 0])
+})
+
+test('INT-09：這次才開的新案、已結案的案件不問 AI（已結案直接開新案）', async () => {
+  const fresh = otherCaseFlow({ cases: [] })
+  await fresh.run()
+  assert.deepEqual([fresh.t.asked.length, fresh.row().case_id], [0, 'new1'])
+  const closed = otherCaseFlow({ cases: [{ id: 'c1', customer_name: '範例食品', contact_name: '陳測試', contact_email: null, status: '已成交' }] })
+  await closed.run()
+  assert.deepEqual([closed.t.asked.length, closed.row().case_id], [0, 'new1'])
+})
+
 test('一直有人在改就停下來，不會無限重試', async () => {
   await assert.rejects(matching({ stale: 99 }).run(), /同時/)
 })
