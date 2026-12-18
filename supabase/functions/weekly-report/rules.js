@@ -111,6 +111,7 @@ function scope(data, baseDate) {
     ownerOf: (c) => (c?.owner_person_id
       ? { id: c.owner_person_id, name: nameById.get(c.owner_person_id) ?? NOT_IN_ROSTER }
       : { id: null, name: null }),
+    nameOf: (id) => (id ? nameById.get(id) ?? null : null),
     quotes: mine(data.quotes).filter((q) => caseById.has(q.case_id)),
     approvals: mine(data.approvals),
     audit: mine(data.audit_logs).filter((a) => a.case_id === null || a.case_id === undefined || caseById.has(a.case_id)),
@@ -283,8 +284,27 @@ function calcFailureRows(s) {
   for (const r of list) latest.set(r.case_id, r)
   return [...latest.values()]
     .filter((r) => r.status === 'failed' && OPEN.has(s.caseById.get(r.case_id).status))
-    .map((r) => row(s, s.caseById.get(r.case_id), FAILURES, '試算失敗', effectiveDate(r.created_at, s.base),
-      `試算失敗（${r.error?.reason ?? '原因不明'}）：修正後重新試算`))
+    .map((r) => row(s, s.caseById.get(r.case_id), FAILURES, '試算失敗', effectiveDate(r.created_at, s.base), calcFailureTodo(s, r)))
+}
+
+// CALC-09：分兩種原因，決定誰去修。設定檔錯 → 寫設定檔名、分頁、列號，請匯入那一版的業務主管修；
+// 需求單缺資料 → 寫缺的欄位代碼，業務補齊後重算，不提主管。分不出來的照原本寫法。
+// config_error 由 data.js 用 calc/config-failure.js 的 isConfigError 標好（和 W01 主管待辦同一支判斷，NFR-01）。
+function calcFailureTodo(s, r) {
+  const e = r.error ?? {}
+  const reason = e.reason ?? '原因不明'
+  if (r.config_error === true) {
+    const config = s.configs.find((c) => c.id === r.industry_config_id)
+    const name = config?.config_name ? `${config.config_name}${config.version_no ? ` v${config.version_no}` : ''}` : e.config_name ?? '設定檔'
+    const where = [e.sheet, e.row ? `第 ${e.row} 列` : '', e.code ? ` ${e.code}` : ''].join('')
+    const manager = s.nameOf(config?.imported_by_person_id)
+    return `設定檔錯誤（${name}${where ? `，${where}` : ''}：${reason}）：請匯入這份設定檔的業務主管${manager ? ` ${manager}` : ''}修正後重新匯入`
+  }
+  const fields = (e.missing_fields ?? []).filter(Boolean)
+  if (fields.length || e.sheet === '需求欄位') {
+    return `需求單資料不足（${fields.length ? `缺 ${fields.join('、')}` : reason}）：補齊需求單後重新試算`
+  }
+  return `試算失敗（${reason}）：修正後重新試算`
 }
 
 // RPT-03：先依負責業務（姓名，同名再依人員 id），待指派最後；段內依急迫程度 → 日期 → 案件編號（完整排序鍵，NFR-01）

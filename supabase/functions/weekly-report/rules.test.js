@@ -389,6 +389,29 @@ test('⑦ 可疑信（SEC-01）：未處理的列在負責業務那一段，寫�
   assert.match(reportText(buildReport(d, BASE)), /可疑信/)
 })
 
+test('⑦ 試算失敗分兩種（CALC-09）：設定檔錯寫設定檔名、分頁、列號與匯入主管；缺欄位寫欄位代碼、不提主管', () => {
+  const configs = [{ ...CONFIGS[0], config_name: '示範設定', version_no: 3, imported_by_person_id: 'p-m' }, CONFIGS[1]]
+  const bad = { reason: '引用了還沒定義的代碼', sheet: '計價項目', row: 4, code: 'fee', problems: [{ sheet: '計價項目', row: 4, code: 'fee' }], config_name: '示範設定' }
+  const missing = { reason: '欄位「數量」需求單沒有填', sheet: '需求欄位', row: 2, code: 'qty', missing_fields: ['qty', 'hours'], problems: [{ sheet: '需求欄位' }, { sheet: '需求欄位' }] }
+  // config_error：data.js 用 calc/config-failure.js 的 isConfigError 標好（見 data.test.js）
+  const calc = (id, case_id, error) => ({ id, client_code: 'T1', case_id, industry_config_id: 'cfg-1', status: 'failed', error, config_error: error === bad, created_at: '2026-10-11T01:00:00Z' })
+  const todos = (calc_results, industry_configs = configs) => classify(baseData({ calc_results, industry_configs }), BASE).filter((x) => x.label === '試算失敗')
+  const [config] = todos([calc('r1', 'c7', bad)])
+  assert.match(config.todo, /設定檔/)
+  assert.match(config.todo, /示範設定 v3/)
+  assert.match(config.todo, /計價項目第 4 列/)
+  assert.match(config.todo, /範例主管/)
+  const [need] = todos([calc('r2', 'c7', missing)])
+  assert.match(need.todo, /qty、hours/)
+  assert.doesNotMatch(need.todo, /範例主管|設定檔/)
+  // 匯入的人不在名單（或沒記）→ 不寫錯的名字，只寫「業務主管」
+  const [nobody] = todos([calc('r3', 'c7', bad)], [{ ...configs[0], imported_by_person_id: null }])
+  assert.match(nobody.todo, /業務主管/)
+  assert.doesNotMatch(nobody.todo, /範例主管/)
+  // 設定檔沒有記名稱時，用試算當時記下的設定檔名
+  assert.match(todos([calc('r4', 'c7', bad)], CONFIGS)[0].todo, /示範設定/)
+})
+
 // ---- ⑦ 待指派的新案（RPT-03）、還沒送核的報價（RPT-07） ----
 test('⑦ 待指派的新案、還沒送核的報價：PRD RPT-03、RPT-07 明寫要列（排在補件與各種失敗，位置是推論）', () => {
   const d = {
