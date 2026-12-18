@@ -16,6 +16,11 @@ const ONE = fromInt(1)
 const HUNDRED = fromInt(100)
 const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
 
+// 需求單欄位的值（REQ-01）。步驟 3 把每個欄位存成 { raw, value, basis, sources, … }，試算、報價單要用的是裡面的 value；
+// 舊資料或匯入案件可能直接就是純值，也照樣讀。只在讀的時候拆開，存下去的 field_values 不改：
+// 核准時資料庫會逐字比對需求單和試算存的輸入（APV-05）。
+export const plainValue = (v) => (v !== null && typeof v === 'object' && !Array.isArray(v) && 'value' in v ? v.value : v)
+
 const isBlank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '')
 const splitOptions = (text) => String(text ?? '').split(/[／/]/).map((s) => s.trim()).filter(Boolean)
 
@@ -127,7 +132,7 @@ function calculate(content, fieldValues, manualItems, conditions = null) {
   const inputs = []
   for (const f of fields) {
     if (!referenced.has(f.code)) continue
-    const raw = Object.hasOwn(fieldValues, f.code) ? fieldValues[f.code] : undefined
+    const raw = Object.hasOwn(fieldValues, f.code) ? plainValue(fieldValues[f.code]) : undefined // REQ-01：需求單欄位存成 { value, raw… }
     const got = readField(f, raw)
     if (got.problem) {
       problems.push({ sheet: '需求欄位', row: f.row ?? null, code: f.code, name: f.name, reason: got.reason })

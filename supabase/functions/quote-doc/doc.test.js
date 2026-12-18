@@ -302,3 +302,24 @@ test('報價信：還沒寄出（沒有單號與有效期限）時，用「寄�
   assert.equal(mail.subject, '報價單（寄出時帶入單號）')
   assert.match(mail.text, /寄出時帶入/)
 })
+
+// 步驟 3 存的需求單欄位是 { raw, value, … }；範圍清單與月費拆分要讀 value（QUOTE-02、APV-03、REQ-01）
+const boxedValue = (value) => ({ raw: value === null ? null : String(value), basis: value === null ? null : 'material', value, approx: false, sources: [] })
+const BOXED = Object.fromEntries(Object.entries(VALUES).map(([code, value]) => [code, boxedValue(value)]))
+
+test('範圍清單與月費拆分：需求單欄位是 { value, raw… } 時結果和純值相同（QUOTE-02、APV-03、REQ-01）', () => {
+  assert.deepEqual(scopeOf({ content: PLAIN, fieldValues: BOXED }), scopeOf({ content: PLAIN, fieldValues: VALUES }))
+  const calc = calcOf(MONTHLY)
+  assert.deepEqual(monthlyOf({ content: MONTHLY, items: calc.items, fieldValues: BOXED, priceNet: 40008 }), monthlyOf({ content: MONTHLY, items: calc.items, fieldValues: VALUES, priceNet: 40008 }))
+})
+
+test('範圍清單：選填欄位的包裝裡 value 是空的，也算沒填（QUOTE-02；組內決定 Q-103-1）', () => {
+  const optional = { row: 6, code: 'report', name: '需要結案報告', type: '是否', required: false }
+  const content = {
+    ...PLAIN,
+    fields: [...FIELDS, optional],
+    scope: [...SCOPE, { row: 7, item: '結案報告', condition: 'report == 1', when_true: '包含', when_false: '不包含' }],
+  }
+  assert.deepEqual(scopeOf({ content, fieldValues: { ...BOXED, report: boxedValue(null) } }), { ok: true, included: ['座席與建置'], excluded: ['外撥服務', '通話費', '結案報告'] })
+  assert.deepEqual(scopeOf({ content, fieldValues: { ...BOXED, report: boxedValue(1) } }).included, ['座席與建置', '結案報告'])
+})

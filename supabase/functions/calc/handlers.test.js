@@ -207,3 +207,30 @@ test('試算一律請資料庫判斷要不要進到提案（STG-01）', async ()
   await send('add_item', { name: '加購', amount: 10 })
   assert.deepEqual(writes.map((w) => w.p_advance_stage), [true, true])
 })
+
+// 步驟 3 存的需求單欄位是 { raw, value, basis, … }；試算要讀 value，不能把整個物件當值（REQ-01、CALC-09、CORE-03）
+const boxed = (value, extra = {}) => ({ raw: value === null ? null : String(value), note: '', basis: value === null ? null : 'material', value, approx: false, sources: [], base_date: null, off_option: false, needs_check: false, suspicious_source: false, ...extra })
+
+test('需求單欄位存成 { value, raw… } 也能試算，結果和純值一樣；存下的輸入保持原樣（REQ-01、CALC-09、APV-05、CORE-03）', async () => {
+  const plain = fixture()
+  await plain.send('run')
+  const boxedFx = fixture()
+  boxedFx.state.requirement.field_values = { qty: boxed(10), funds: boxed('1200'), budget: boxed(9999) }
+  const res = await boxedFx.send('run')
+  assert.equal(res.body.status, 'ok', JSON.stringify(boxedFx.writes[0]?.p_calc?.error))
+  assert.equal(boxedFx.writes[0].p_quote.price_net, plain.writes[0].p_quote.price_net, '金額和純值相同')
+  assert.equal(boxedFx.writes[0].p_calc.summary.negotiation.amount, plain.writes[0].p_calc.summary.negotiation.amount, '預算也讀 value')
+  // 核准時資料庫會拿需求單的值和試算存的輸入逐字比對（migration step5c），所以存下去的不能改格式
+  assert.deepEqual(boxedFx.writes[0].p_calc.inputs.field_values, boxedFx.state.requirement.field_values)
+  // 畫面「輸入」列的值是 value，不是物件
+  assert.deepEqual(boxedFx.writes[0].p_calc.inputs.used_fields.map((e) => [e.code, e.value_display]), plain.writes[0].p_calc.inputs.used_fields.map((e) => [e.code, e.value_display]))
+})
+
+test('包裝裡 value 是空的就是「沒填」，不是「不是數字」（CALC-09）', async () => {
+  const { state, writes, send } = fixture()
+  state.requirement.field_values = { qty: boxed(null), funds: boxed('1200') }
+  assert.equal((await send('run')).body.status, 'failed')
+  const error = writes[0].p_calc.error
+  assert.deepEqual(error.missing_fields, ['qty'])
+  assert.equal(error.problems[0].reason, '需求單沒有填')
+})

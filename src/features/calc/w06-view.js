@@ -34,7 +34,9 @@ export function buildW06View({ caseRow, people = [], requirement = null, config 
 
   // CALC-06、CORE-01：預算是設定檔「線索三要素」標「預算」的那個欄位，不寫死欄位代碼
   const budgetCode = config?.fields?.find((f) => f.lead_key === '預算')?.code
-  const budgetValue = budgetCode ? requirement?.field_values?.[budgetCode] : null
+  // REQ-01：需求單欄位存成 { value, raw… }，顯示 value；舊資料是純值也照顯示
+  const boxed = budgetCode ? requirement?.field_values?.[budgetCode] : null
+  const budgetValue = boxed !== null && typeof boxed === 'object' && 'value' in boxed ? boxed.value : boxed
 
   const requirementStatus = !requirement ? 'none' : requirement.status === 'confirmed' ? 'confirmed' : 'pending'
 
