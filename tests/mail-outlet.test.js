@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const OUTLET = 'supabase/functions/_shared/mail/'
+const READER = 'supabase/functions/reply-fetch/'
 
 const FORBIDDEN = {
   '直接呼叫 Gmail': /gmail\.googleapis\.com|googleapis\.com\/(upload\/)?gmail|oauth2\.googleapis\.com/i,
@@ -33,6 +34,8 @@ export function findBypass(files) {
       const target = spec.startsWith('.') ? posix.join(posix.dirname(path), spec) : spec
       if (target.includes('_shared/mail/') && !target.endsWith('_shared/mail/index.js')) found.push(`${path}：引用寄信出口的內部檔案`)
     }
+    // EXT-01：讀得到整個信箱的入口只給收回信的函式用
+    if (!path.startsWith(READER) && /\breadInbox\b/.test(text)) found.push(`${path}：引用讀信入口`)
   }
   return found
 }
@@ -44,10 +47,10 @@ test('repo 裡只有寄信出口會寄信（AC-12、INV-1）', () => {
   assert.deepEqual(findBypass(files), [], '寄信一律呼叫 supabase/functions/_shared/mail/index.js 的 sendMail()，見 docs/寄信出口.md')
 })
 
-test('出口裡只有 gmail.js 碰 Gmail，只有 data.js 寫寄信紀錄；對外只有兩個函式（INV-1、INV-6）', async () => {
+test('出口裡只有 gmail.js 碰 Gmail，只有 data.js 寫寄信紀錄；對外只有寄信兩個函式和讀信入口（INV-1、INV-6、EXT-01）', async () => {
   for (const f of ['index.js', 'mailer.js', 'checks.js', 'message.js', 'data.js']) assert.doesNotMatch(readFileSync(root + OUTLET + f, 'utf8'), /googleapis|GMAIL_/, f)
   for (const f of ['index.js', 'mailer.js', 'checks.js', 'message.js', 'gmail.js']) assert.doesNotMatch(readFileSync(root + OUTLET + f, 'utf8'), /rest\/v1|['"`]mail_logs/, f)
-  assert.deepEqual(Object.keys(await import(`../${OUTLET}index.js`)).sort(), ['previewMail', 'sendMail'])
+  assert.deepEqual(Object.keys(await import(`../${OUTLET}index.js`)).sort(), ['previewMail', 'readInbox', 'sendMail'])
 })
 
 test('故意繞過的寫法都抓得到（AC-12）', () => {
@@ -64,6 +67,7 @@ test('故意繞過的寫法都抓得到（AC-12）', () => {
     動態引用: "const m = await import('../_shared/mail/mailer.js')",
     寫紀錄: "supabase.from('mail_logs').insert({ status: 'sent' })",
     用網址寫紀錄: "fetch(`${url}/rest/v1/mail_logs`, { method: 'POST' })",
+    讀信: "import { readInbox } from '../_shared/mail/index.js'",
   }
   for (const [why, text] of Object.entries(bad)) assert.equal(findBypass([{ path: fn, text }]).length >= 1, true, why)
   assert.equal(findBypass([{ path: 'src/pages/W05FollowupsPage.jsx', text: "fetch('https://gmail.googleapis.com/x')" }]).length, 1)
@@ -72,6 +76,7 @@ test('故意繞過的寫法都抓得到（AC-12）', () => {
 
   const good = "import { sendMail } from '../_shared/mail/index.js'\nconst r = await rest('mail_logs?select=status', { token })\nawait sendMail({})"
   assert.deepEqual(findBypass([{ path: fn, text: good }]), [], '正常的用法不會被擋')
+  assert.deepEqual(findBypass([{ path: 'supabase/functions/reply-fetch/index.ts', text: "import { readInbox } from '../_shared/mail/index.js'" }]), [], '收回信的函式可以讀')
 })
 
 // 畫面上會顯示的訊息：業務看不懂規則編號，也不該被叫去找某個人（A-062 Q-062-2）。編號寫在程式註解與紀錄裡
