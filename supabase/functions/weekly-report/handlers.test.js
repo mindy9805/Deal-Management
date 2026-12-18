@@ -277,10 +277,10 @@ test('追問分類照週報的基準日讀：產出、排程用當天，重寄�
   await f.call({ action: 'quote_todos' })
   assert.deepEqual(f.store.reads.map((r) => r.baseDate), [BASE, '2026-10-07', BASE, undefined])
 
-  // 不是產出日的每日檢查只看報價，追問讀取出錯不會連累它
+  // 不是產出日的每日檢查也照當天讀追問：每日檢查包含追問到期與逾期（TECH-02、FUP-04；e-4 設計 A-135 R-1，A-139 Q-138-1 改）
   const offDay = fixture({ weekday: 5 })
   await offDay.cron()
-  assert.deepEqual(offDay.store.reads.map((r) => r.baseDate), [undefined])
+  assert.deepEqual(offDay.store.reads.map((r) => r.baseDate), [BASE])
 })
 
 // ---- quote_todos（R-9、AC-11） ----
@@ -341,6 +341,24 @@ test('排程：基準日不是產出日，只做每天檢查、寫一行執行�
   assert.match(f.lines[0], /快到期 1/)
   assert.match(f.lines[0], /已過期 1/)
   assert.match(f.lines[0], /違規 1/)
+})
+
+test('排程：每天檢查也算追問逾期與今天到期，不是產出日也照基準日讀追問（TECH-02、FUP-04、e-4 AC-5）', async () => {
+  const followups = [
+    { case_id: 'c1', category: '追問逾期', date: '2026-10-13', note: null },
+    { case_id: 'c2', category: '今天到期', date: '2026-10-15', note: null },
+    { case_id: 'c2', category: '已回覆待更新', date: '2026-10-10', note: null },
+  ]
+  const f = fixture({ base: '2026-10-15', datasets: { T1: dataOf('T1', { followup_todos: followups }) } })
+  const { status, body } = await f.cron()
+  assert.equal(status, 200)
+  assert.deepEqual(f.store.reads.map((r) => r.baseDate), ['2026-10-15'], '不是產出日也帶基準日讀追問')
+  assert.deepEqual(body.results[0].counts, { expiring: 1, expired: 1, violation: 1, followup_overdue: 1, followup_due_today: 1 })
+  assert.equal(f.lines.length, 1)
+  assert.match(f.lines[0], /追問逾期 1、追問今天到期 1/)
+  // 只檢查、不產出、不寄、不存（Q-121-1）
+  assert.equal(f.store.saves.length, 0)
+  assert.equal(f.store.mails.length, 0)
 })
 
 test('排程：基準日是產出日，三家各產出一份並用排程密鑰寄出（R-8、RPT-01、DEMO-01）', async () => {

@@ -4,7 +4,7 @@
 //   generate     業務主管按「產出週報」：存好內容並經寄信出口寄出；這一份已經寄過就只更新內容、不再寄（R-7、AC-7）
 //   resend       業務主管按「重寄」：用最新資料重算、存回、再寄一封（FLOW-03）
 //   quote_todos  給 W01 的報價三類（違規、已過期、快到期），和週報 ⑦ 用同一支 classify；業務也能呼叫，只拿到自家的（R-9、AC-11）
-//   daily        排程每天呼叫一次（Eric 的 pg_cron）：每天檢查、寫一行執行紀錄；基準日是這家的產出日才產出並寄出（R-8）
+//   daily        排程每天呼叫一次（e-4 的 pg_cron）：每天檢查報價與追問、寫一行執行紀錄；基準日是這家的產出日才產出並寄出（R-8；追問部分為 e-4 設計 A-135 R-1）
 // 規則：RPT-01、RPT-04、FLOW-03、FUP-08、NFR-04、DEMO-01、PERM-01、PERM-02、PERM-03、CORE-03、CORE-05、QUOTE-04、STG-04、TECH-02、TECH-03、NFR-01
 // 數字（件數、金額、到期、違規）全部在 rules.js 算；這裡只把結果存起來、寄出去、轉給畫面（CORE-03、設計 INV-2）。
 // 寄信一律經過唯一寄信出口（mail.sendMail，NFR-04）；這支檔案不碰 Gmail 與密鑰（設計 INV-4）。
@@ -165,13 +165,16 @@ async function daily({ db, ctx, creds, log, logError }) {
     try {
       const { base_date: base, report_weekday: weekday } = await db.readClock(CRON_SRC, code)
       const isDay = isoWeekday(base) === weekday
-      // 只有產出日要追問分類；其他天的每日檢查只看報價
-      const data = await db.loadData(CRON_SRC, code, isDay ? base : undefined)
+      // 每天都照基準日讀追問分類：每日檢查包含追問到期與逾期（TECH-02、FUP-04；e-4 設計 A-135 R-1）
+      const data = await db.loadData(CRON_SRC, code, base)
       const rows = guard(() => classify(data, base))
       const count = (category) => rows.filter((r) => r.category === category).length
-      const counts = { expiring: count('快到期'), expired: count('已過期報價'), violation: count('違規') }
+      const counts = {
+        expiring: count('快到期'), expired: count('已過期報價'), violation: count('違規'), // QUOTE-03、QUOTE-04、STG-04
+        followup_overdue: count('追問逾期'), followup_due_today: count('今天到期'), // FUP-04
+      }
       // 每天檢查的結果只寫執行紀錄，不存表（Q-121-1）
-      log(`weekly-report daily｜基準日 ${base}｜公司 ${code}｜快到期 ${counts.expiring}、已過期 ${counts.expired}、違規 ${counts.violation}｜${isDay ? '今天是週報產出日' : '今天不是週報產出日，不產出週報'}`)
+      log(`weekly-report daily｜基準日 ${base}｜公司 ${code}｜快到期 ${counts.expiring}、已過期 ${counts.expired}、違規 ${counts.violation}、追問逾期 ${counts.followup_overdue}、追問今天到期 ${counts.followup_due_today}｜${isDay ? '今天是週報產出日' : '今天不是週報產出日，不產出週報'}`)
       const result = { client_code: code, base_date: base, counts, generated: false, sent: false }
       if (isDay) {
         const existing = await db.readReport(CRON_SRC, code, { base_date: base })
