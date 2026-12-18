@@ -1,7 +1,7 @@
 // PRD 18.5、RPT-03、PERM-03、SEC-01：W01 畫面怎麼分組、排序。案件與人名都是虛構的。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CATEGORIES, quoteItems, todoView } from './todo-view.js'
+import { CATEGORIES, fitsRole, quoteItems, todoView } from './todo-view.js'
 
 const item = (case_no, kind, fields = {}) => ({ id: `${case_no}:${kind}`, case_no, kind, owner_id: 'p1', owner: '甲業務', ...fields })
 const unowned = { owner_id: null, owner: null }
@@ -70,4 +70,11 @@ test('FUP-08：週報後端的「寄送失敗」列成 W01 待辦，追問信連
   assert.deepEqual(items.map((i) => [i.kind, i.case_no, i.page, i.sent_on]), [['send_failed', 'T-1', 'w05', '2026-10-13'], ['send_failed', 'T-2', 'w07', '2026-10-13']])
   assert.equal(CATEGORIES.send_failed, '寄送失敗')
   assert.match(items[0].note, /手動重寄/)
+})
+
+test('DEMO-02：身分在別的視窗被切換，後端回的是另一種版型時認得出來，畫面不能拿去畫', () => {
+  const sales = { base_date: '2026-10-14', items: [], unassigned: [], quote_items: [] }
+  const gm = { base_date: '2026-10-14', actions: [] }
+  assert.deepEqual([fitsRole(sales, 'sales'), fitsRole(sales, 'manager'), fitsRole(gm, 'gm')], [true, true, true])
+  assert.deepEqual([fitsRole(gm, 'sales'), fitsRole(gm, 'manager'), fitsRole(sales, 'gm')], [false, false, false])
 })
