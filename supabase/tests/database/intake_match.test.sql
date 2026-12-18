@@ -51,6 +51,7 @@ $$;
 select pg_temp.add(n) from generate_series(1, 12) n;
 select pg_temp.add(20, 'skipped', null, 'XM', 'auto_reply');
 select pg_temp.add(30, 'identified', null, 'XN');
+select pg_temp.add(90, 'failed'); -- 讀不進來的素材（INT-08）
 set local role service_role;
 
 -- 案件數對不上（讀完之後有人開了新案）：什麼都不寫
@@ -73,6 +74,9 @@ select results_eq($$ select status, assign_status, assign_reason ->> 'code' from
 
 -- 已經定案的素材不會被改
 select is(public.save_intake_matches('XM', pg_temp.seen('XM'), pg_temp.plan(jsonb_build_array(pg_temp.done(1, 'cb000000-0000-4000-8000-000000000002'), pg_temp.done(6, 'cb000000-0000-4000-8000-000000000002')))), false, '其中一份已經定案，整批不寫');
+-- INT-08：讀不進來的素材不建案、不參與歸戶
+select is(public.save_intake_matches('XM', pg_temp.seen('XM'), pg_temp.plan(jsonb_build_array(pg_temp.done(90, 'cb000000-0000-4000-8000-0000000000d1')), jsonb_build_array(pg_temp.new_case('cb000000-0000-4000-8000-0000000000d1', '讀不進來', '2026-10-05')))), false, 'INT-08：讀取失敗的素材不歸戶，整批不寫');
+select is((select count(*)::int from public.cases where id = 'cb000000-0000-4000-8000-0000000000d1'), 0, 'INT-08：也沒有因為它開新案');
 select is((select status from public.materials where id = pg_temp.mid(6)), 'identified', '同一批的其他份也沒寫');
 
 -- 寫到一半失敗：全部不寫
@@ -130,6 +134,7 @@ select throws_ok($$ select public.resolve_material(pg_temp.mid(6), 'new', null, 
 select throws_ok($$ select public.resolve_material(pg_temp.mid(6), '亂選') $$, '22023', null, '只有三種選擇');
 select throws_ok($$ select public.resolve_material(pg_temp.mid(1), 'not_ours') $$, '22023', null, '已經自動歸戶的不能在這裡改');
 select throws_ok($$ select public.resolve_material(pg_temp.mid(40), 'not_ours') $$, '22023', null, '還沒比對過的不能指定');
+select throws_ok($$ select public.resolve_material(pg_temp.mid(90), 'new', null, '公司', '陳測試') $$, '22023', null, 'INT-08：讀取失敗的素材不能指定歸戶或開新案');
 
 select is(public.resolve_material(pg_temp.mid(6), 'case', 'ca000000-0000-4000-8000-0000000000a1') ->> 'case_no', 'XM-2610-003', '歸到現有案件');
 select is(public.resolve_material(pg_temp.mid(7), 'new', null, ' 範例食品 ', ' 陳測試 ') ->> 'case_no', 'XM-2610-006', '開新案，編號接著排');

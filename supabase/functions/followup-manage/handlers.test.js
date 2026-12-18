@@ -10,7 +10,7 @@ import { shiftDay } from './workdays.js'
 
 const defaultFields = [{ code: 'date', name: '預計開工日' }, { code: 'budget', name: '預算' }]
 
-function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields } } = {}) {
+function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields }, gmailError = null } = {}) {
   const caseRow = { id: 'case', case_no: 'T1-001', client_code: 'T1', contact_name: '林測試', contact_email: noContact ? null : 'window@client.example.test', status: '待補資料' }
   const owner = { id: 'owner', name: '測試業務', active: true, email: 't1-sales@example.test' }
   caseRow.owner_person_id = owner.id
@@ -64,6 +64,7 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
     recordCall: async (args) => { calls.push(args); return true },
   }
   const calls = []
+  const attempts = []
   const mail = createMailer({
     cronSecret: () => '',
     store: {
@@ -77,10 +78,15 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
       insertLog: async (row) => (log = { id: 'log', ...row }),
       updateLog: async (_id, values) => { Object.assign(log, values) },
     },
-    gmail: { send: async (raw) => { delivered.push(raw); return { id: 'msg', threadId: 'thread' } } },
+    gmail: { send: async (raw) => {
+      attempts.push(raw)
+      if (gmailError) throw gmailError
+      delivered.push(raw)
+      return { id: 'msg', threadId: 'thread' }
+    } },
   })
   const run = (action, extra = {}, token = 'owner') => handleFollowup(store, token, { case_no: caseRow.case_no, action, ...extra }, mail)
-  return { run, delivered, drafts, version, caseRow, calls, setFinishFailure: (value) => { refuseFinish = value }, getLog: () => log }
+  return { run, delivered, attempts, drafts, version, caseRow, calls, setFinishFailure: (value) => { refuseFinish = value }, getLog: () => log }
 }
 
 const sendArgs = (p) => ({ draft_id: p.draft_id, revision: p.revision, intent: p.kind, selected: p.selected })
@@ -267,4 +273,21 @@ test('FUP-09：W05 的到期日超出假日表時照樣算，並帶「假日表�
   assert.equal(view.due_note, '假日表未涵蓋 2026-11-15～2026-11-17，只排除週末')
   const covered = (await setup().run('view')).body.view
   assert.equal(covered.due_note, null)
+})
+
+test('FUP-08：Gmail 拒收時只試一次、不自動重寄；這封不算已寄出，也不從這天起算到期日', async () => {
+  const { run, attempts, delivered, drafts, getLog } = setup({ gmailError: { code: 'gmail_rejected', message: '收件伺服器拒收' } })
+  const { preview } = (await run('begin')).body
+  const res = await run('send', sendArgs(preview))
+  assert.equal(res.body.ok, false)
+  assert.equal(attempts.length, 1)
+  assert.equal(delivered.length, 0)
+  assert.equal(getLog().status, 'failed')
+  assert.equal(getLog().sent_on, null)
+  assert.equal(drafts[0].status, 'draft')
+  assert.equal(drafts[0].sent_on, undefined)
+  const { view } = (await run('view')).body
+  assert.equal(view.tracking, null, '沒有寄出的那一輪，不算等待回覆或逾期')
+  assert.equal(view.history[0].sent_on, undefined)
+  assert.equal(attempts.length, 1, '看畫面不會觸發重寄')
 })
