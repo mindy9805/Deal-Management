@@ -12,7 +12,7 @@ import { useSession } from '../lib/session.js'
 
 const actionText = {
   reply_pending: '更新需求單', requirement: '去確認', negotiation: '去改價', phone: '電話補件',
-  violation: '看報價單', quote_expired: '看報價單', quote_due: '看報價單',
+  violation: '看報價單', quote_expired: '看報價單', quote_due: '看報價單', send_failed: '確認信箱後重寄', // FUP-08：不自動重寄，業務手動
 }
 const dated = new Set(['overdue', 'due_today', 'quote_expired', 'quote_due', 'reply_pending', 'due_unknown'])
 
@@ -77,7 +77,7 @@ function SalesTasks({ data, quotes, role, personId, scope, onScope }) {
       {role === 'manager' && data.config_failures?.length > 0 && <ConfigFailures items={data.config_failures} />}
       {quotes.loading && <p className="app-muted" role="status">正在讀取報價提醒…</p>}
       {quotes.error && (
-        <p className="cd-notice" role="alert"><StatusTag kind="danger">報價提醒讀取失敗</StatusTag> {quotes.error}（下面的清單沒有包含報價項目）</p>
+        <p className="cd-notice" role="alert"><StatusTag kind="danger">報價提醒讀取失敗</StatusTag> {quotes.error}（下面的清單沒有包含報價與寄送失敗項目）</p>
       )}
       {groups.length > 0 ? groups.map((group) => <TaskGroup key={group.key} group={group} editable={role === 'sales'} personId={personId} />) : (
         !quotes.loading && <p className="cd-empty">這個範圍目前沒有案件待辦。</p>

@@ -1,10 +1,10 @@
 // FUP-03～FUP-07、RPT-03：一個案件在基準日屬於哪一種追問待辦。W01 今日待辦和主管週報共用，兩邊才不會各算各的（NFR-01）。
 // 純函式：不讀資料庫、不看電腦時間。
-import { addWorkdays, trackingStatus } from './workdays.js'
+import { addWorkdays, trackingStatus, uncoveredNote } from './workdays.js'
 import { reminderDays, replyPending, vacationMessage } from './rules.js'
 
 const OPEN = new Set(['進行中', '待補資料']) // RPT-05：未結案
-// 週報 ⑦ 認得的名稱。到期日算不出來（due_unknown）留給步驟 8 的 FUP-09，這裡不列。
+// 週報 ⑦ 認得的名稱。期限待確認（due_unknown，只剩假日表完全沒資料或日期壞掉）不列；超出假日表的照算並加註（FUP-09）。
 const CATEGORY = { overdue: '追問逾期', due_today: '今天到期', reply_pending: '已回覆待更新', phone: '電話補件' }
 
 export function followupKinds({ c, last, requirement, days, baseDate, official, custom }) {
@@ -14,8 +14,9 @@ export function followupKinds({ c, last, requirement, days, baseDate, official, 
   } else if (last) {
     const due = last.due_date ?? addWorkdays(last.sent_on, days, official, custom)
     const kind = trackingStatus(due, baseDate, official, custom)
-    // FUP-06：休假不暫停計算，只在逾期時加註
-    if (kind !== 'waiting') kinds.push({ kind, date: due, note: kind === 'overdue' ? vacationMessage(c.note, baseDate) : null })
+    // FUP-06：休假不暫停計算，只在逾期時加註。FUP-09：用到假日表外的日子時，註記排在前面
+    const notes = [uncoveredNote(last.sent_on, due, official), kind === 'overdue' ? vacationMessage(c.note, baseDate) : null].filter(Boolean)
+    if (kind !== 'waiting') kinds.push({ kind, date: due, note: notes.length ? notes.join('；') : null })
   }
   // FUP-03：沒有窗口信箱的待補案改用電話。日期用建案日，同一份資料結果固定
   if (c.owner_person_id && !c.contact_email && requirement?.lead_status === 'missing') {
