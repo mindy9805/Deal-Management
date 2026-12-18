@@ -43,6 +43,8 @@ function makeDb(over = {}) {
     readCase: async (_t, caseNo, clientCode) => (s.caseRow && caseNo === 'RA-2610-001' && clientCode === s.caseRow.client_code ? s.caseRow : null),
     readMaterials: async () => s.materials,
     readConfig: async () => s.config,
+    readLatestCalc: async () => s.calc ?? null,
+    readActiveConfig: async () => s.active ?? null,
     readLatest: async () => s.versions.at(-1) ?? null,
     readConflicts: async (_t, versionId) => s.conflicts.get(versionId) ?? [],
     readBaseDate: async () => s.baseDate,
@@ -380,4 +382,43 @@ test('整理：主要型號一直 503 → 等 2、4 秒後改問備援型號，�
   assert.equal(r.body.lead_status, 'lead')
   assert.deepEqual(waited, [2000, 4000])
   assert.equal(fallback.asked, 1)
+})
+
+// ── 修好設定檔後（CALC-09、NFR-01；步驟 8 8-h R-2） ──
+const badCalc = { status: 'failed', industry_config_id: 'cfg-1', error: { sheet: '試算參數', problems: [] } }
+const newer = { id: 'cfg-2', config_name: '示範', content: FICTION }
+
+async function rebuilt({ calc, active }) {
+  const db = makeDb()
+  await build(db, makeProvider())
+  db.state.calc = calc
+  db.state.active = active
+  const r = await build(db, makeProvider())
+  return { db, r, used: db.state.calls.at(-1).p_requirement.industry_config_id }
+}
+
+test('上一次試算是設定檔錯誤、又有新的生效版：重新整理改用新版，回到待確認', async () => {
+  const { r, used } = await rebuilt({ calc: badCalc, active: newer })
+  assert.deepEqual([used, r.body.created, r.body.status], ['cfg-2', true, 'pending'])
+})
+
+test('算成功過、只缺資料、或沒有新版：照舊用原本綁的版本（NFR-01）', async () => {
+  for (const [calc, active] of [
+    [{ status: 'ok', industry_config_id: 'cfg-1' }, newer],
+    [{ status: 'failed', industry_config_id: 'cfg-1', error: { sheet: '需求欄位', problems: [{ sheet: '需求欄位' }] } }, newer],
+    [badCalc, { ...newer, id: 'cfg-1' }],
+    [null, newer],
+  ]) {
+    const { used, r } = await rebuilt({ calc, active })
+    assert.deepEqual([used, r.body.created], ['cfg-1', false])
+  }
+})
+
+test('手動改欄位不換版', async () => {
+  const db = makeDb()
+  await build(db, makeProvider())
+  db.state.calc = badCalc
+  db.state.active = newer
+  await call(db, makeProvider(), { action: 'save', case_no: 'RA-2610-001', version_no: 1, changes: [{ field_code: 'money', value_text: '6萬' }] })
+  assert.equal(db.state.calls.at(-1).p_requirement.industry_config_id, 'cfg-1')
 })

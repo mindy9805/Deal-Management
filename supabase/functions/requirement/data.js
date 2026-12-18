@@ -43,6 +43,9 @@ export function createRequirementData({ url, anonKey, serviceKey, fetcher = fetc
     // 已歸戶（done）的素材；內文是步驟 2 解碼後的 content
     readMaterials: (token, caseRow) => rest('materials', { token, params: { select: 'id,kind,file_name,material_date,sha256,content,suspicious', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, status: 'eq.done', order: 'id.asc' } }),
     readConfig,
+    // CALC-09（8-h R-2）：上一次試算與同名的生效版，判斷修好設定檔後要不要改用新版
+    readLatestCalc: (token, caseRow) => one('calc_results', token, { select: 'status,error,industry_config_id', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, order: 'created_at.desc,id.desc' }),
+    readActiveConfig: (token, caseRow, configName) => one('industry_configs', token, { select: 'id,config_name,content', client_code: 'eq.' + caseRow.client_code, config_name: 'eq.' + configName, status: 'eq.active' }),
     readLatest: (token, caseRow) => one('requirement_versions', token, { select: 'id,version_no,status,field_values,lead_status,input_hash,industry_config_id', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, order: 'version_no.desc' }),
     readConflicts: (token, versionId) => rest('conflicts', { token, params: { select: 'field_code,candidates,adopted,rule_text', requirement_version_id: 'eq.' + versionId, order: 'field_code.asc' } }),
     readBaseDate: async (token) => (await one('system_settings', token, { select: 'base_date', id: 'eq.1' }))?.base_date ?? null,

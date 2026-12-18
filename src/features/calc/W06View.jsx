@@ -291,6 +291,12 @@ export default function W06View(props) {
           <strong>{showText(err.reason)}</strong>
         </p>
         {!isBlank(err.where) && <p>發生位置：{err.where}</p>}
+        {view.newer_config && (
+          <p>
+            設定檔已有新版，請到需求單按「重新整理需求單」，確認後再試算。{' '}
+            <Button to={view.requirement_to}>到需求單（W04）</Button>
+          </p>
+        )}
         {missing.length > 0 && (
           <div className="app-stack-sm">
             <p>缺少的欄位：</p>

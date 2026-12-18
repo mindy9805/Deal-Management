@@ -2,6 +2,7 @@
 // 規則：CALC-06、CALC-07、CALC-09、QUOTE-02、APV-01、APV-02、APV-05、PERM-03、CORE-01、CORE-03
 // 純對應：金額、毛利率、核准層級都是後端存好的值，這裡原樣搬進 view，不加減乘除、不估、不改（CORE-03）。
 // 這個檔案不連資料庫；讀資料在 api.js，畫面在 W06View.jsx。
+import { shouldUpgrade } from '../../../supabase/functions/calc/config-failure.js'
 import { pathOf } from '../../lib/roles.js'
 import { lockText } from '../requirements/view-core.js'
 
@@ -29,7 +30,7 @@ function sameRound(approval, quote) {
   return String(approval.decided_at) >= String(quote.submitted_at)
 }
 
-export function buildW06View({ caseRow, people = [], requirement = null, config = null, calc = null, quotes = [], approvals = [], whoPersonId = null, ready = null }) {
+export function buildW06View({ caseRow, people = [], requirement = null, config = null, calc = null, quotes = [], approvals = [], whoPersonId = null, ready = null, activeConfigId = null }) {
   const personById = new Map(people.map((p) => [p.id, p]))
   const nameOf = (id) => personById.get(id)?.name ?? null
 
@@ -78,6 +79,8 @@ export function buildW06View({ caseRow, people = [], requirement = null, config 
   // 新到舊；被新版本取代的不是目前這一版（失敗的試算會把草稿作廢）
   const current = quotes.find((q) => q.status !== 'superseded') ?? null
   if (current) view.quote = quoteView(current, approvals.filter((a) => a.quote_id === current.id), personById)
+  // CALC-09：試算撞到設定檔錯誤、而且已有新的生效版 → 提示重新整理需求單
+  view.newer_config = shouldUpgrade({ calc, boundId: requirement?.industry_config_id ?? caseRow.industry_config_id ?? config?.id, activeId: activeConfigId })
   return { view }
 }
 
