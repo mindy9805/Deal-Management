@@ -9,6 +9,7 @@
 // 寫入（存週報、記下寄信紀錄）只有管理金鑰，登入者沒有寫入權限（weekly_reports 只有 select 的列級權限）。
 import { readFollowupTodos } from '../followup-manage/report-todos.js'
 import { lastReportMail, mailFailureLogs } from './mail-reads.js'
+import { isConfigError } from '../calc/config-failure.js'
 
 const PAGE = 1000 // PostgREST 一次最多回 1000 列，超過要接著讀（NFR-01：不能少讀）
 const CLIENT_CODE = /^[A-Za-z0-9_-]{1,40}$/
@@ -110,18 +111,22 @@ export function createReportData({ url, anonKey, serviceKey, fetcher = fetch }) 
         all(src, 'audit_logs', { select: 'id,client_code,case_id,entity,action,to_value,detail,at', entity: 'eq.cases', action: 'in.(status,manual)', ...mine }),
         // 寄送失敗（FUP-08）：追問、催辦、報價信的最新結果；週報信不屬於任何案件
         mailFailureLogs(all, src, mine),
-        all(src, 'materials', { select: 'id,client_code,file_name,status,error,uploaded_at', status: 'eq.failed', ...mine }),
+        // INT-08 讀取失敗，加上 SEC-01 還沒標「已處理」的可疑信（有案件的）
+        all(src, 'materials', { select: 'id,client_code,case_id,file_name,status,error,uploaded_at,material_date,suspicious,suspicious_handled_at', or: '(status.eq.failed,and(suspicious.is.true,suspicious_handled_at.is.null,case_id.not.is.null))', ...mine }),
         // 報價記了試算，就一定要找得到那一筆：讀這一家的全部，不能只讀本週（A-130）
         all(src, 'calc_results', { select: 'id,client_code,case_id,industry_config_id,status,error,created_at', ...mine }),
         // 提醒設定只讀 content.reminders（QUOTE-04、CORE-01），不把整份設定檔讀進來
-        all(src, 'industry_configs', { select: 'id,client_code,reminders:content->reminders', ...mine }),
+        // CALC-09：試算失敗要寫設定檔名、版本與匯入的業務主管
+        all(src, 'industry_configs', { select: 'id,client_code,config_name,version_no,imported_by_person_id,reminders:content->reminders', ...mine }),
         // FUP-09：假日表涵蓋到哪一天（三家共用，沒有 client_code）
         one(src, 'holidays', { select: 'date', order: 'date.desc' }),
       ])
       return {
         client_code: code,
         people, cases, quotes, approvals,
-        audit_logs: audit, mail_logs: mail, materials, calc_results: calc,
+        audit_logs: audit, mail_logs: mail, materials,
+        // CALC-09：設定檔錯還是需求單缺資料，用和 W01 主管待辦同一支判斷（NFR-01）
+        calc_results: calc.map((r) => ({ ...r, config_error: r.status === 'failed' && isConfigError(r.error) })),
         industry_configs: configs.map(({ reminders, ...rest }) => ({ ...rest, content: { reminders: Array.isArray(reminders) ? reminders : [] } })),
         // 追問分類和 W01 今日待辦共用同一套判斷（FUP-03～FUP-07、設計 R-6）
         followup_todos: baseDate === undefined ? null

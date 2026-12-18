@@ -1,4 +1,5 @@
 // 試算失敗是不是設定檔的錯（步驟 8 8-h）。CALC-09、PERM-04、NFR-01。純函式：不讀寫資料庫。
+// 注意：前端 W06（src/features/calc/w06-view.js）與週報（weekly-report/data.js）也 import 這個檔案，只能放純 JavaScript，不能用 Deno 專用的東西。
 
 // 引擎記下的每個問題都有分頁名；只有「需求欄位」是需求單缺資料，其他分頁（衍生計算、計價項目、試算參數、範圍項目）是設定檔的錯。
 export const isConfigError = (error) => Boolean(error?.sheet && error.sheet !== '需求欄位') || (error?.problems ?? []).some((p) => p.sheet !== '需求欄位')

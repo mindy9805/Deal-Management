@@ -100,6 +100,19 @@ test('別的案件的全名、去尾名稱、別名、英文別名、別家公�
   assert.deepEqual(codes({ ...followup, subject: 'T1-001 丙丁貿易' }, mailData()), ['other_case_data'])
 })
 
+test('SEC-04：報價信、逾期催辦信也一樣，內文或主旨有別家客戶名、案件編號就擋下（步驟 8 AC-5）', () => {
+  const quoteData = mailData({ kind: 'quote' })
+  for (const text of ['您好：\n附上報價單，另參考丙丁貿易有限公司的規格。', '您好：\n和虛構二號公司同一個方案。', '您好：\n同 T2-009 的價格。']) {
+    const problems = checkMail({ ...quote, text }, quoteData)
+    assert.deepEqual(problems.map((p) => p.code), ['other_case_data'], text)
+    assert.doesNotMatch(problems[0].message, /丙丁|虛構|T2/, '訊息不說是哪一家')
+  }
+  assert.deepEqual(codes({ ...quote, subject: '報價單 Q-T1-261014-01 小丙丁' }, quoteData), ['other_case_data'])
+  const overdue = mailData({ ref: { kind: 'overdue', status: 'draft' } })
+  assert.deepEqual(codes({ ...followup, kind: 'overdue', text: '您好：\n像 Bing Ding Studio 那樣。' }, overdue), ['other_case_data'])
+  assert.deepEqual(codes(quote, quoteData), [], '自己的報價照常可寄')
+})
+
 test('名稱互相包含：從長的比（審查必補 4）', () => {
   const own = { customerName: '甲乙', otherNames: ['甲乙國際'] }
   assert.deepEqual(other('甲乙國際的報價', own), ['other_case_data'], '自己的短名不能把別家的長名遮掉')

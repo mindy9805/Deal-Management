@@ -55,7 +55,7 @@ export async function handleScheduled({ db, secret, expected, makeAi, log = cons
       if (!stop && remaining > 0) stop = 'time'
       if (remaining === 0) {
         // 全部讀完、認完才歸戶與開新案（INT-04、INT-05）；沒有新素材時就是重新比對
-        const matched = await steps.matchAll({ store: mine.store, client })
+        const matched = await steps.matchAll({ store: mine.store, client, ai }) // INT-09 也要問 AI
         if (matched?.stop) stop = matched.stop
         remaining = await mine.remaining()
       }

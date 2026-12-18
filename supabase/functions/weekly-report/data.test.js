@@ -258,3 +258,19 @@ test('資料庫回錯誤時丟 ReportDataError，帶狀態碼，不把內容洩�
   const { db } = fake({ cases: { __status: 401, json: { message: 'JWT expired', code: 'PGRST301' } } })
   await assert.rejects(() => db.loadData({ token: 'old' }, 'T1'), (e) => e instanceof ReportDataError && e.status === 401)
 })
+
+test('CALC-09：試算失敗先用 calc/config-failure.js 標好是不是設定檔的錯，和 W01 主管待辦同一支判斷（NFR-01）', async () => {
+  const { db, calls } = fake({
+    calc_results: [
+      { id: 'r1', client_code: 'T1', status: 'failed', error: { reason: 'x', sheet: '計價項目', row: 4, problems: [{ sheet: '計價項目' }] } },
+      { id: 'r2', client_code: 'T1', status: 'failed', error: { reason: 'y', sheet: '需求欄位', missing_fields: ['qty'], problems: [{ sheet: '需求欄位' }] } },
+      { id: 'r3', client_code: 'T1', status: 'ok', error: null },
+    ],
+    holidays: [{ date: '2026-12-31' }],
+  })
+  const data = await db.loadData({ cron: true }, 'T1')
+  assert.deepEqual(data.calc_results.map((r) => r.config_error), [true, false, false])
+  // 匯入的主管與設定檔名、版本也要讀
+  const select = calls.find((c) => c.table === 'industry_configs').url.searchParams.get('select')
+  for (const col of ['config_name', 'version_no', 'imported_by_person_id']) assert.match(select, new RegExp(col))
+})

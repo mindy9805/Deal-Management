@@ -28,7 +28,7 @@ const UNASSIGNED = '待指派' // RPT-03
 // RPT-03：段內依急迫程度排
 export const TODO_ORDER = Object.freeze(['違規', '追問逾期', '今天到期', '已過期報價', '快到期', '已回覆待更新', '補件與各種失敗'])
 const RANK = new Map(TODO_ORDER.map((c, i) => [c, i]))
-const FAILURES = '補件與各種失敗' // FUP-03、FUP-08、INT-08、CALC-09
+const FAILURES = '補件與各種失敗' // FUP-03、FUP-08、INT-08、CALC-09、SEC-01（可疑信）
 
 // Mindy 4-b 的追問分類 → ⑦ 的類別與要做的事（設計 R-6；FUP-03～FUP-07）
 const FOLLOWUP = {
@@ -111,6 +111,7 @@ function scope(data, baseDate) {
     ownerOf: (c) => (c?.owner_person_id
       ? { id: c.owner_person_id, name: nameById.get(c.owner_person_id) ?? NOT_IN_ROSTER }
       : { id: null, name: null }),
+    nameOf: (id) => (id ? nameById.get(id) ?? null : null),
     quotes: mine(data.quotes).filter((q) => caseById.has(q.case_id)),
     approvals: mine(data.approvals),
     audit: mine(data.audit_logs).filter((a) => a.case_id === null || a.case_id === undefined || caseById.has(a.case_id)),
@@ -266,6 +267,16 @@ function materialFailureRows(s) {
       `素材「${m.file_name}」讀不進來（${m.error?.message ?? m.error?.code ?? '原因不明'}）：到處理失敗清單查看`))
 }
 
+// 可疑信（SEC-01）：負責業務查看後標「已處理」才解除；未處理、有案件、案件未結案的才列，寫案件與檔名。
+// 文件沒有定這一類在急迫順序的位置，照「報價未送核」的前例放在最後的「補件與各種失敗」（推論，設計 A-166 S-2）
+function suspiciousRows(s) {
+  return s.materials
+    .filter((m) => m.suspicious === true && !m.suspicious_handled_at && s.caseById.has(m.case_id) && OPEN.has(s.caseById.get(m.case_id).status))
+    .sort(by((m) => m.material_date ?? '', (m) => m.file_name ?? '', (m) => String(m.id ?? '')))
+    .map((m) => row(s, s.caseById.get(m.case_id), FAILURES, '可疑信', m.material_date ?? null,
+      `素材「${m.file_name}」標為可疑：信中要求的事不照做，到進件匣查看後標「已處理」`))
+}
+
 // 試算失敗（CALC-09）：每案看最新一次試算，失敗才列；已結案的不列
 function calcFailureRows(s) {
   const latest = new Map()
@@ -273,8 +284,27 @@ function calcFailureRows(s) {
   for (const r of list) latest.set(r.case_id, r)
   return [...latest.values()]
     .filter((r) => r.status === 'failed' && OPEN.has(s.caseById.get(r.case_id).status))
-    .map((r) => row(s, s.caseById.get(r.case_id), FAILURES, '試算失敗', effectiveDate(r.created_at, s.base),
-      `試算失敗（${r.error?.reason ?? '原因不明'}）：修正後重新試算`))
+    .map((r) => row(s, s.caseById.get(r.case_id), FAILURES, '試算失敗', effectiveDate(r.created_at, s.base), calcFailureTodo(s, r)))
+}
+
+// CALC-09：分兩種原因，決定誰去修。設定檔錯 → 寫設定檔名、分頁、列號，請匯入那一版的業務主管修；
+// 需求單缺資料 → 寫缺的欄位代碼，業務補齊後重算，不提主管。分不出來的照原本寫法。
+// config_error 由 data.js 用 calc/config-failure.js 的 isConfigError 標好（和 W01 主管待辦同一支判斷，NFR-01）。
+function calcFailureTodo(s, r) {
+  const e = r.error ?? {}
+  const reason = e.reason ?? '原因不明'
+  if (r.config_error === true) {
+    const config = s.configs.find((c) => c.id === r.industry_config_id)
+    const name = config?.config_name ? `${config.config_name}${config.version_no ? ` v${config.version_no}` : ''}` : e.config_name ?? '設定檔'
+    const where = [e.sheet, e.row ? `第 ${e.row} 列` : '', e.code ? ` ${e.code}` : ''].join('')
+    const manager = s.nameOf(config?.imported_by_person_id)
+    return `設定檔錯誤（${name}${where ? `，${where}` : ''}：${reason}）：請匯入這份設定檔的業務主管${manager ? ` ${manager}` : ''}修正後重新匯入`
+  }
+  const fields = (e.missing_fields ?? []).filter(Boolean)
+  if (fields.length || e.sheet === '需求欄位') {
+    return `需求單資料不足（${fields.length ? `缺 ${fields.join('、')}` : reason}）：補齊需求單後重新試算`
+  }
+  return `試算失敗（${reason}）：修正後重新試算`
 }
 
 // RPT-03：先依負責業務（姓名，同名再依人員 id），待指派最後；段內依急迫程度 → 日期 → 案件編號（完整排序鍵，NFR-01）
@@ -298,7 +328,7 @@ function checkCategory(x) {
 // ⑦ 的每一列，排好順序（W01 的報價三類之後也用這一支，設計 R-9）
 export function classify(data, baseDate) {
   const s = scope(data, baseDate)
-  const rows = [...quoteRows(s), ...followupRows(s), ...unassignedRows(s), ...draftQuoteRows(s), ...mailFailureRows(s), ...materialFailureRows(s), ...calcFailureRows(s)]
+  const rows = [...quoteRows(s), ...followupRows(s), ...unassignedRows(s), ...draftQuoteRows(s), ...mailFailureRows(s), ...materialFailureRows(s), ...calcFailureRows(s), ...suspiciousRows(s)]
   rows.forEach(checkCategory)
   return rows.sort(todoOrder)
 }

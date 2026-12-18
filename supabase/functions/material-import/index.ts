@@ -92,7 +92,7 @@ async function handle(req: Request) {
       const result = await runBatch({ store: mine.store, ai, client })
       await mine.settleBatches(body.batch_id && (await mine.hasBatch(body.batch_id)) ? body.batch_id : null)
       const remaining = await mine.remaining()
-      const matched = remaining ? {} : await matchAll({ store: mine.store, client }) // 歸戶與開新案（INT-04、INT-05）
+      const matched = remaining ? {} : await matchAll({ store: mine.store, client, ai }) // 歸戶與開新案（INT-04、INT-05）；INT-09 問 AI 是不是另一案
       return reply(200, { ...result, ...matched, remaining })
     } finally {
       await mine.unlock(lease)

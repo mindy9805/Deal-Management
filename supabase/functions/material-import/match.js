@@ -1,7 +1,9 @@
-// 歸戶與開新案（INT-02～INT-06、INT-09；設計 R-4、R-6～R-9）。純程式：不連網路、不讀寫資料庫、不用 AI。
+// 歸戶與開新案（INT-02～INT-06、INT-09；設計 R-4、R-6～R-9）。純程式：不連網路、不讀寫資料庫、不用 AI
+// （INT-09「可能是另一案」的 AI 判斷由 matchAll 先問好，用 otherCase 傳進來）。
 // 只做完全相同的比對，不用相似度；不確定的一律進「待指定歸戶」，由業務決定（INT-04、INV-3）。
 // 給同樣的素材、案件、別名，結果一定相同，和上傳順序無關（NFR-01）。
 import { isOwn } from './email.js'
+import { otherCaseMessage } from './other-case.js'
 
 const CLOSED = ['已成交', '未成交結案'] // 狀態是系統固定的選項（STG-02）
 
@@ -85,7 +87,8 @@ const byWhen = (a, b) => compare(when(a), when(b))
 // materials：還沒定案的素材（已認人、業務還沒處理過的）與還沒記到備註的自動回覆
 // settled：已經定案、指紋和上面相同的信（後來才上傳的算重複）
 // 回傳要寫進資料庫的內容；cases 已經排好，編號由資料庫照順序給
-export function planMatches({ materials, settled, cases, aliases, client, newId, blockedEmails = [] }) {
+// otherCase：AI 判定「可能是另一案」的結果，鍵是「素材 id|案件 id」（INT-09；由 intake.js 的 matchAll 先問好）
+export function planMatches({ materials, settled, cases, aliases, client, newId, blockedEmails = [], otherCase = new Map() }) {
   const table = aliasTable(aliases)
   const result = []
   // SEC-03（步驟 8 R-9）：換窗口信提到、還沒查證成立的信箱，不能拿來補案件
@@ -111,6 +114,12 @@ export function planMatches({ materials, settled, cases, aliases, client, newId,
     result.push({ id: m.id, status: 'done', assign_status: 'auto', case_id: c.id, assign_reason: null, skip_reason: null, duplicate_of: null })
     created.get(c.id)?.push(m)
   }
+  // INT-09：對到原本就有的進行中案件，但 AI 判定新素材明確在講另一個活動、案場或服務 → 不自動歸戶，原案件列為候選
+  const other = (m, c) => (created.has(c.id) ? null : otherCase.get(`${m.id}|${c.id}`) ?? null)
+  const assign = (m, c) => {
+    const f = other(m, c)
+    return f ? wait(m, 'maybe_other_case', [[c, '公司與窗口相同']], otherCaseMessage(f)) : done(m, c)
+  }
   const wait = (m, code, list = [], message = WHY[code]) =>
     result.push({
       id: m.id, status: 'identified', assign_status: 'pending', case_id: null, skip_reason: null, duplicate_of: null,
@@ -132,12 +141,13 @@ export function planMatches({ materials, settled, cases, aliases, client, newId,
     if (email) {
       const sameEmail = open.filter((c) => c.contact_email === email)
       const hit = keys.size ? sameEmail.filter((c) => keys.has(c.key)) : sameEmail
-      if (hit.length === 1) return done(m, hit[0])
+      if (hit.length === 1) return assign(m, hit[0])
       if (hit.length > 1) return wait(m, 'many_cases', because(hit, '窗口信箱相同'))
       if (sameEmail.length) return wait(m, 'company_differs', because(sameEmail, '窗口信箱相同'))
       // 案件還沒有信箱：公司相同、是同一個人就補上；已經有信箱的不覆蓋（SEC-03）。只補空白，所以一案最多補一次
       if (samePerson.length === 1 && !samePerson[0].contact_email) {
         if (!samePersonName(contact, samePerson[0].contact_name)) return wait(m, 'contact_differs', because(samePerson, '公司與窗口姓氏相同'))
+        if (other(m, samePerson[0])) return assign(m, samePerson[0]) // 可能是另一案：先不補信箱
         // 可疑信、換窗口信照樣歸戶，但信箱留空（SEC-01、SEC-03；R-9）
         if (!m.suspicious && !m.contact_change && !blocked.has(email)) {
           samePerson[0].contact_email = email
@@ -150,7 +160,7 @@ export function planMatches({ materials, settled, cases, aliases, client, newId,
     // 沒有公司名就不猜；同姓的只列出來給業務參考
     if (!keys.size) return wait(m, 'no_company', because(open.filter((c) => last && surname(c.contact_name) === last), '窗口同姓'))
     if (!email) {
-      if (samePerson.length === 1) return done(m, samePerson[0])
+      if (samePerson.length === 1) return assign(m, samePerson[0])
       if (samePerson.length > 1) return wait(m, 'many_cases', because(samePerson, '公司與窗口姓氏相同'))
       if (sameCompany.length) return wait(m, 'contact_differs', because(sameCompany, '公司相同'))
     }

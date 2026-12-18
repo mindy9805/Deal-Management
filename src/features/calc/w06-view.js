@@ -2,7 +2,7 @@
 // 規則：CALC-06、CALC-07、CALC-09、QUOTE-02、APV-01、APV-02、APV-05、PERM-03、CORE-01、CORE-03
 // 純對應：金額、毛利率、核准層級都是後端存好的值，這裡原樣搬進 view，不加減乘除、不估、不改（CORE-03）。
 // 這個檔案不連資料庫；讀資料在 api.js，畫面在 W06View.jsx。
-import { shouldUpgrade } from '../../../supabase/functions/calc/config-failure.js'
+import { isConfigError, shouldUpgrade } from '../../../supabase/functions/calc/config-failure.js'
 import { pathOf } from '../../lib/roles.js'
 import { lockText } from '../requirements/view-core.js'
 
@@ -81,6 +81,11 @@ export function buildW06View({ caseRow, people = [], requirement = null, config 
   if (current) view.quote = quoteView(current, approvals.filter((a) => a.quote_id === current.id), personById)
   // CALC-09：試算撞到設定檔錯誤、而且已有新的生效版 → 提示重新整理需求單
   view.newer_config = shouldUpgrade({ calc, boundId: requirement?.industry_config_id ?? caseRow.industry_config_id ?? config?.id, activeId: activeConfigId })
+  // CALC-09：設定檔的錯要由匯入那一版的業務主管修，畫面寫出是誰；已經有修好的新版就改提示重新整理（上一行）。
+  // 失敗時用的不是畫面讀到的這一版，就不猜是誰匯入的，只寫「業務主管」。
+  view.notify_manager = calc?.status === 'failed' && isConfigError(calc.error) && !view.newer_config
+    ? { name: calc.industry_config_id === config?.id ? nameOf(config?.imported_by_person_id) : null }
+    : null
   return { view }
 }
 

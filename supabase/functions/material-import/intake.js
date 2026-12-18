@@ -9,6 +9,7 @@ import { parseEmail } from './email.js'
 import { planMatches } from './match.js'
 import { dedupeKey } from './noise.js'
 import { SCREEN_SCHEMA, SCREEN_TASK, SCREEN_VERSION, aiFindings, keywordFindings, screenQuestion, screenResult } from './screen.js'
+import { OTHER_SCHEMA, OTHER_TASK, OTHER_VERSION, materialText, otherCaseFinding, otherCaseQuestion } from './other-case.js'
 import { parseText } from './text.js'
 
 export const MAX_BYTES = 1024 * 1024 // 每份上限 1 MB
@@ -177,10 +178,12 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
 // 歸戶：全部讀完、認完才做，一次寫完；寫到一半失敗就全部不寫（設計 R-12）。
 // 每次都把還沒定案的一起重算，所以補好別名後再跑一次就會自動歸戶。
 // 既有案件還沒匯入就先不歸戶，素材留著；匯入後再跑一次就會接著做（INT-05、STG-05）
-export async function matchAll({ store, client, newId = () => crypto.randomUUID() }) {
+// INT-09：給了 ai 時，先照原規則比一次；自動歸到「原本就有的進行中案件」的素材，問 AI 是不是另一案，再重比一次。
+export async function matchAll({ store, client, newId = () => crypto.randomUUID(), ai = null }) {
   for (let i = 0; i < 3; i++) {
     const state = await store.loadForMatch()
-    const plan = planMatches({ ...state, client, newId })
+    const otherCase = ai ? await askOtherCase({ store, ai, client, state, first: planMatches({ ...state, client, newId }) }) : new Map()
+    const plan = planMatches({ ...state, client, newId, otherCase })
     if (!plan.materials.length && !plan.notes.length) return {}
     if (client.awaitingLegacy) return { stop: 'legacy', message: '素材都讀好了，但這家公司的既有案件還沒匯入，先不歸戶' }
     // 讀完到寫入之間，如果業務剛好開了新案或指定了歸戶，資料庫會拒絕，重讀再比對
@@ -188,3 +191,29 @@ export async function matchAll({ store, client, newId = () => crypto.randomUUID(
   }
   throw new Error('歸戶時一直有人同時在改案件')
 }
+
+// INT-09：回傳「素材 id|案件 id」→ AI 判定的原句。只問自動歸到原本就有、進行中、而且已經有素材可比的案件。
+// AI 出任何錯都當成沒標（照原規則歸戶，不卡流程，設計 R-8）；同樣的兩份文字走 AI 快取，結果一樣（NFR-01）。
+async function askOtherCase({ store, ai, client, state, first }) {
+  const found = new Map()
+  const existing = new Map(state.cases.filter((c) => !['已成交', '未成交結案'].includes(c.status)).map((c) => [c.id, c]))
+  const byId = new Map(state.materials.map((m) => [m.id, m]))
+  const pairs = first.materials.filter((r) => r.status === 'done' && r.assign_status === 'auto' && existing.has(r.case_id) && byId.has(r.id))
+  if (!pairs.length || !store.caseReferences) return found
+  const refs = await store.caseReferences([...new Set(pairs.map((r) => r.case_id))])
+  for (const r of pairs) {
+    const caseText = refs.get(r.case_id)
+    if (!caseText) continue
+    const newText = materialText(byId.get(r.id))
+    const { prompt, text } = otherCaseQuestion({ caseText, newText })
+    try {
+      const { output } = await ai.askJson({ clientCode: client.code, task: OTHER_TASK, promptVersion: OTHER_VERSION, prompt, schema: OTHER_SCHEMA, text })
+      const f = otherCaseFinding(output, caseText, newText)
+      if (f) found.set(`${r.id}|${r.case_id}`, f)
+    } catch {
+      // 不標，照原規則歸戶
+    }
+  }
+  return found
+}
+
