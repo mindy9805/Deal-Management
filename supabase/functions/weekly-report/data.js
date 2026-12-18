@@ -110,7 +110,8 @@ export function createReportData({ url, anonKey, serviceKey, fetcher = fetch }) 
         all(src, 'audit_logs', { select: 'id,client_code,case_id,entity,action,to_value,detail,at', entity: 'eq.cases', action: 'in.(status,manual)', ...mine }),
         // 寄送失敗（FUP-08）：追問、催辦、報價信的最新結果；週報信不屬於任何案件
         mailFailureLogs(all, src, mine),
-        all(src, 'materials', { select: 'id,client_code,file_name,status,error,uploaded_at', status: 'eq.failed', ...mine }),
+        // INT-08 讀取失敗，加上 SEC-01 還沒標「已處理」的可疑信（有案件的）
+        all(src, 'materials', { select: 'id,client_code,case_id,file_name,status,error,uploaded_at,material_date,suspicious,suspicious_handled_at', or: '(status.eq.failed,and(suspicious.is.true,suspicious_handled_at.is.null,case_id.not.is.null))', ...mine }),
         // 報價記了試算，就一定要找得到那一筆：讀這一家的全部，不能只讀本週（A-130）
         all(src, 'calc_results', { select: 'id,client_code,case_id,industry_config_id,status,error,created_at', ...mine }),
         // 提醒設定只讀 content.reminders（QUOTE-04、CORE-01），不把整份設定檔讀進來

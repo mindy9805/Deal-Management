@@ -28,7 +28,7 @@ const UNASSIGNED = '待指派' // RPT-03
 // RPT-03：段內依急迫程度排
 export const TODO_ORDER = Object.freeze(['違規', '追問逾期', '今天到期', '已過期報價', '快到期', '已回覆待更新', '補件與各種失敗'])
 const RANK = new Map(TODO_ORDER.map((c, i) => [c, i]))
-const FAILURES = '補件與各種失敗' // FUP-03、FUP-08、INT-08、CALC-09
+const FAILURES = '補件與各種失敗' // FUP-03、FUP-08、INT-08、CALC-09、SEC-01（可疑信）
 
 // Mindy 4-b 的追問分類 → ⑦ 的類別與要做的事（設計 R-6；FUP-03～FUP-07）
 const FOLLOWUP = {
@@ -266,6 +266,16 @@ function materialFailureRows(s) {
       `素材「${m.file_name}」讀不進來（${m.error?.message ?? m.error?.code ?? '原因不明'}）：到處理失敗清單查看`))
 }
 
+// 可疑信（SEC-01）：負責業務查看後標「已處理」才解除；未處理、有案件、案件未結案的才列，寫案件與檔名。
+// 文件沒有定這一類在急迫順序的位置，照「報價未送核」的前例放在最後的「補件與各種失敗」（推論，設計 A-166 S-2）
+function suspiciousRows(s) {
+  return s.materials
+    .filter((m) => m.suspicious === true && !m.suspicious_handled_at && s.caseById.has(m.case_id) && OPEN.has(s.caseById.get(m.case_id).status))
+    .sort(by((m) => m.material_date ?? '', (m) => m.file_name ?? '', (m) => String(m.id ?? '')))
+    .map((m) => row(s, s.caseById.get(m.case_id), FAILURES, '可疑信', m.material_date ?? null,
+      `素材「${m.file_name}」標為可疑：信中要求的事不照做，到進件匣查看後標「已處理」`))
+}
+
 // 試算失敗（CALC-09）：每案看最新一次試算，失敗才列；已結案的不列
 function calcFailureRows(s) {
   const latest = new Map()
@@ -298,7 +308,7 @@ function checkCategory(x) {
 // ⑦ 的每一列，排好順序（W01 的報價三類之後也用這一支，設計 R-9）
 export function classify(data, baseDate) {
   const s = scope(data, baseDate)
-  const rows = [...quoteRows(s), ...followupRows(s), ...unassignedRows(s), ...draftQuoteRows(s), ...mailFailureRows(s), ...materialFailureRows(s), ...calcFailureRows(s)]
+  const rows = [...quoteRows(s), ...followupRows(s), ...unassignedRows(s), ...draftQuoteRows(s), ...mailFailureRows(s), ...materialFailureRows(s), ...calcFailureRows(s), ...suspiciousRows(s)]
   rows.forEach(checkCategory)
   return rows.sort(todoOrder)
 }
