@@ -34,7 +34,7 @@ select net.http_post(
 - 函式預設會檢查登入權杖（`verify_jwt`）：要嘛排程多帶 `Authorization: Bearer <公開金鑰>`，要嘛 Mindy 部署這個函式時關掉 `verify_jwt`。程式兩種都能接，由 Mindy 決定。
 - `CRON_SECRET` 由 Mindy 放進函式密鑰與 Vault（`docs/寄信出口.md`）。密鑰沒設定或不相同，一律回 403。
 - 逐家做兩件事：
-  1. **每天檢查**：照基準日算快到期、已過期、違規，在函式的執行紀錄（Supabase 後台 Edge Functions → Logs）寫一行。結果不存表。
+  1. **每天檢查**：照基準日算快到期、已過期、違規，以及追問逾期、今天到期（FUP-04），在函式的執行紀錄（Supabase 後台 Edge Functions → Logs）寫一行。結果不存表。
   2. **基準日的星期等於這一家設定的產出日**才產出週報並寄出。同一家、同一個基準日已經有週報就整份不動，所以排程重跑不會重複寄；寄失敗也不會自動重寄（FUP-08）。
 - 一家失敗不影響其他家：回傳的 `results` 每家一列，失敗的有 `error`，執行紀錄也會寫「失敗」。
 
@@ -42,9 +42,24 @@ select net.http_post(
 
 ```json
 { "ok": true, "results": [
-  { "client_code": "…", "base_date": "2026-10-14", "counts": { "expiring": 3, "expired": 1, "violation": 1 }, "generated": true, "sent": true, "mail_error": null }
+  { "client_code": "…", "base_date": "2026-10-14", "counts": { "expiring": 3, "expired": 1, "violation": 1, "followup_overdue": 2, "followup_due_today": 0 }, "generated": true, "sent": true, "mail_error": null }
 ] }
 ```
+
+### 換基準日會觸發週報（展示前要知道）
+
+排程每天台灣 07:00（UTC 23:00）呼叫一次 `daily`，函式照**設定裡的基準日**判斷，不是照真實日期。所以改了基準日，下一次排程就用新的基準日跑（RPT-01、FLOW-03、CORE-05）：
+
+- 新基準日的星期**等於**某一家設定的產出日（`client_settings.weekly_report_weekday`）：那一家會產出新週報，並經寄信出口寄出（只寄測試信箱，DEMO-01、NFR-04）。
+- 新基準日**不是**產出日：只在執行紀錄寫一行，不產出、不寄信。
+- 那個基準日已經有週報：整份不動、不重寄（`already_exists`），同一個基準日排程重跑不會重複寄。
+- 三家各自判斷，產出日不同就可能只有其中幾家寄信。
+
+展示要換基準日時，先查每一家的產出日，再決定換到哪一天。教學情境的基準日 2026-10-14 是星期三。
+
+### 改 `daily` 之前先在群組說
+
+資料庫測試 `supabase/tests/database/e4_schedule.test.sql` 會檢查排程送出的請求：網址、`x-cron-secret` 與 `Authorization` 標頭、內容必須剛好是 `{"action":"daily"}`。要改動作名稱或請求內容，先在群組說，不然測試會失敗。函式回傳的格式不在這份測試裡，由 `handlers.test.js` 檢查。
 
 ## 給 W01 的報價三類（Mindy）
 
@@ -65,7 +80,7 @@ select net.http_post(
 週報的追問類（逾期、今天到期、已回覆待更新、電話補件）由 `followup-manage/report-todos.js` 提供，和 W01 今日待辦共用 `followup-manage/classify.js`，兩邊不會各算各的（設計 R-6）。
 
 - 產出、排程照當天的基準日算；重寄照那份週報自己的基準日。
-- `quote_todos` 只要報價，不讀追問；排程在非產出日的每日檢查也不讀。
+- `quote_todos` 只要報價，不讀追問；排程每天的檢查（含非產出日）會讀追問，算逾期與今天到期的件數寫進執行紀錄（FUP-04）。
 - 到期日算不出來（假日表沒涵蓋）的案件目前不列，留給步驟 8（FUP-09）。
 - 已經存好的週報內容不會自動變，要按「產出週報」或「重寄」才會帶入追問。
 
