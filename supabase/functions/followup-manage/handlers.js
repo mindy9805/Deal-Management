@@ -1,5 +1,5 @@
 // FUP-01～FUP-07、DEMO-01：追問的流程。驗證、改寄測試信箱和寄送紀錄都使用共同出口。
-import { addWorkdays, isDay, shiftDay, trackingStatus } from './workdays.js'
+import { addWorkdays, isDay, shiftDay, trackingStatus, uncoveredNote } from './workdays.js'
 import { closed, makeLetter, reminderDays, replyPending, resolveMode, vacationMessage } from './rules.js'
 import { loadTodo } from './todo.js'
 
@@ -11,12 +11,13 @@ const sendUnknown = () => fail(409, '這封信的寄出結果待確認。請先�
 const actions = new Set(['view', 'todo', 'begin', 'preview', 'save', 'send', 'recover', 'reply', 'call'])
 
 function roundState(round, requirement, days, baseDate, calendar) {
-  if (!round) return { status: null, due_date: null }
+  if (!round) return { status: null, due_date: null, due_note: null }
   const due = round.due_date ?? (round.sent_on ? addWorkdays(round.sent_on, days, calendar.official, calendar.custom) : null)
   const status = round.replied_on
     ? replyPending(round, requirement) ? 'reply_pending' : 'replied'
     : trackingStatus(due, baseDate, calendar.official, calendar.custom)
-  return { status, due_date: due }
+  // FUP-09：用到假日表外的日子就標註
+  return { status, due_date: due, due_note: round.sent_on ? uncoveredNote(round.sent_on, due, calendar.official) : null }
 }
 
 async function caseContext(store, token, who, caseRow, settings) {
@@ -38,9 +39,10 @@ async function caseContext(store, token, who, caseRow, settings) {
   const days = reminderDays(config)
   const tracking = roundState(last, requirement, days, settings.base_date, calendar)
   const due = addWorkdays(settings.base_date, days, calendar.official, calendar.custom)
+  const dueNote = uncoveredNote(settings.base_date, due, calendar.official) // FUP-09
   const canEdit = who.role === 'sales' && owner?.active && owner.id === who.person.id && !closed(caseRow)
   const currentLog = draft ? await store.log(token, draft.id) : null
-  return { caseRow, settings, requirement, owner, rounds, draft, last, currentLog, configured, suspicious, contactChange, config, conflicts, calendar, days, tracking, due, canEdit }
+  return { caseRow, settings, requirement, owner, rounds, draft, last, currentLog, configured, suspicious, contactChange, config, conflicts, calendar, days, tracking, due, dueNote, canEdit }
 }
 
 function viewOf(c, ready) {
@@ -55,7 +57,7 @@ function viewOf(c, ready) {
     owner_assigned: Boolean(owner?.active), owner_email: owner?.email ?? null, config_name: config?.config_name ?? null,
     can_edit: Boolean(canEdit), requirement_version: requirement?.version_no ?? null, locked: ready?.ready !== true,
     base_date: settings.base_date, test_mailbox: settings.test_mailbox, configured: c.configured,
-    suspicious: c.suspicious, contact_change: c.contactChange, workdays: days, due_date: due,
+    suspicious: c.suspicious, contact_change: c.contactChange, workdays: days, due_date: due, due_note: c.dueNote,
     missing: letter.missing, approximate: letter.approximate, conflicts: letter.conflicts,
     can_start: canAsk && (!last || tracking.status === 'replied'),
     can_remind: Boolean(canEdit && tracking.status === 'overdue' && last.kind !== 'overdue' && (canAsk || last.is_imported)),
@@ -65,7 +67,7 @@ function viewOf(c, ready) {
     waiting_on_send: Boolean(currentLog?.status === 'sending' || (!currentLog && claimActive)),
     saved_draft: draft?.body?.text ? { subject: draft.subject, text: draft.body.text, selected: draft.body.selected } : null,
     last_id: last?.id ?? null, vacation: tracking.status === 'overdue' ? vacationMessage(caseRow.note, settings.base_date) : null,
-    tracking: tracking.status,
+    tracking: tracking.status, tracking_note: tracking.due_note,
     history: c.rounds.map((row) => ({
       id: row.id, seq: row.seq, kind: row.kind, status: row.id === last?.id ? tracking.status : row.status,
       sent_on: row.sent_on, due_date: row.id === last?.id ? tracking.due_date : row.due_date, replied_on: row.replied_on,
@@ -77,7 +79,7 @@ async function complete(store, c, log) {
   const ref = c.draft
   const due = addWorkdays(log.sent_on, ref.body?.workdays ?? c.days, c.calendar.official, c.calendar.custom)
   const completed = await store.finish({ p_followup_id: ref.id, p_sent_on: log.sent_on, p_due_date: due })
-  return completed ? ok({ sent: true, due_date: due, sent_on: log.sent_on }) : sendUnknown()
+  return completed ? ok({ sent: true, due_date: due, due_note: uncoveredNote(log.sent_on, due, c.calendar.official), sent_on: log.sent_on }) : sendUnknown()
 }
 
 async function fingerprint(input) {

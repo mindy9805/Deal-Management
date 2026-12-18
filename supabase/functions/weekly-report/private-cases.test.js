@@ -185,7 +185,8 @@ test('AC-12 還沒補有效期限（e-2f 前）：提案中的報價都列「報
   assert.equal(rows.filter((x) => x.label === '違規').length, 1)
 })
 
-test('AC-04 追問部分：逾期 10/12、10/13、10/13；今天到期 1 件；已回覆待更新 1 件（FUP-04、FUP-07、設計 R-6）', { skip }, () => {
+// 三家各自的週報，接上追問分類（followup-manage/classify.js）；基準日可換（INT-07）
+function followupReports(base = BASE) {
   const { clients, data } = withValidUntil()
   const parsed = trackerCases()
   // FUP-05 驗證案例列的四個放假日，加週末
@@ -194,7 +195,7 @@ test('AC-04 追問部分：逾期 10/12、10/13、10/13；今天到期 1 件；�
     const off = [0, 6].includes(new Date(day).getUTCDay()) || ['2026-09-25', '2026-09-28', '2026-10-09', '2026-10-26'].includes(day)
     official.set(day, off ? 2 : 0)
   }
-  const reports = clients.map(({ code }) => {
+  return clients.map(({ code }) => {
     const mine = parsed.filter((c) => c.client_code === code)
     const config = data.industry_configs.find((c) => c.client_code === code)
     const followup_todos = followupTodos({
@@ -203,9 +204,13 @@ test('AC-04 追問部分：逾期 10/12、10/13、10/13；今天到期 1 件；�
       requirements: [],
       configs: [{ id: config.id, config_name: code, status: 'active', reminders: config.content.reminders }],
       activeName: code, official, custom: new Set(),
-    }, BASE)
-    return buildReport({ ...data, client_code: code, followup_todos }, BASE)
+    }, base)
+    return buildReport({ ...data, client_code: code, followup_todos }, base)
   })
+}
+
+test('AC-04 追問部分：逾期 10/12、10/13、10/13；今天到期 1 件；已回覆待更新 1 件（FUP-04、FUP-07、設計 R-6）', { skip }, () => {
+  const reports = followupReports()
   const rows = reports.flatMap((r) => r.todos.flatMap((g) => g.rows))
   const pick = (label) => rows.filter((x) => x.label === label).map((x) => x.date).sort()
   assert.deepEqual(pick('追問逾期'), ['2026-10-12', '2026-10-13', '2026-10-13'])
@@ -213,4 +218,15 @@ test('AC-04 追問部分：逾期 10/12、10/13、10/13；今天到期 1 件；�
   assert.deepEqual(pick('已回覆待更新'), ['2026-10-07'])
   assert.equal(reports.reduce((n, r) => n + r.overdue_followups.count, 0), 3)
   assert.ok(reports.every((r) => r.overdue_followups.connected))
+})
+
+// 驗收對照表：素材清空、基準日 10/14 → 新進 0 件，三家（PRD FUP-04 驗證案例的三個逾期案）仍列逾期（INT-07）
+test('INT-07 沒有新素材（loadData 的 materials 是空的）：同一份週報新進 0 件，三家各列 1 件追問逾期；換到 10/15 照基準日重算', { skip }, () => {
+  const reports = followupReports()
+  assert.deepEqual(reports.map((r) => r.new_cases.count), [0, 0, 0])
+  assert.deepEqual(reports.map((r) => r.overdue_followups.count), [1, 1, 1])
+  // 沒有新資料，基準日往後一天：10/14 今天到期的那件變逾期（到期看日期，不看有沒有新素材）
+  const next = followupReports('2026-10-15')
+  assert.deepEqual(next.map((r) => r.new_cases.count), [0, 0, 0])
+  assert.equal(next.reduce((n, r) => n + r.overdue_followups.count, 0), 4)
 })

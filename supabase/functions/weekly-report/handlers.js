@@ -3,7 +3,7 @@
 //   view         W09 讀已存的週報：業務主管與總經理都能看，業務不行（PERM-01）
 //   generate     業務主管按「產出週報」：存好內容並經寄信出口寄出；這一份已經寄過就只更新內容、不再寄（R-7、AC-7）
 //   resend       業務主管按「重寄」：用最新資料重算、存回、再寄一封（FLOW-03）
-//   quote_todos  給 W01 的報價三類（違規、已過期、快到期），和週報 ⑦ 用同一支 classify；業務也能呼叫，只拿到自家的（R-9、AC-11）
+//   quote_todos  給 W01 的報價三類（違規、已過期、快到期）與寄送失敗（FUP-08），和週報 ⑦ 用同一支 classify；業務也能呼叫，只拿到自家的（R-9、AC-11）
 //   daily        排程每天呼叫一次（e-4 的 pg_cron）：每天檢查報價與追問、寫一行執行紀錄；基準日是這家的產出日才產出並寄出（R-8；追問部分為 e-4 設計 A-135 R-1）
 // 規則：RPT-01、RPT-04、FLOW-03、FUP-08、NFR-04、DEMO-01、PERM-01、PERM-02、PERM-03、CORE-03、CORE-05、QUOTE-04、STG-04、TECH-02、TECH-03、NFR-01
 // 數字（件數、金額、到期、違規）全部在 rules.js 算；這裡只把結果存起來、寄出去、轉給畫面（CORE-03、設計 INV-2）。
@@ -13,6 +13,7 @@ import { classify, rangeLabel, reportText, buildReport } from './rules.js'
 
 const ACTIONS = new Set(['view', 'generate', 'resend', 'quote_todos', 'daily'])
 const QUOTE_CATEGORIES = new Set(['違規', '已過期報價', '快到期']) // QUOTE-04、STG-04
+const SEND_FAILED = '寄送失敗' // FUP-08：rules.js mailFailureRows 的 label
 const CRON_SRC = Object.freeze({ cron: true })
 
 const response = (status, body) => ({ status, body })
@@ -142,14 +143,15 @@ async function resend({ db, mail, creds, src, code }, args) {
   return response(200, publishBody(await publish({ db, mail, creds, code, base: existing.base_date, data, mode: 'resend', existing })))
 }
 
-// ---- quote_todos（R-9）：和週報 ⑦ 同一支 classify，只留報價三類 ----
+// ---- quote_todos（R-9）：和週報 ⑦ 同一支 classify，只留報價三類與寄送失敗（FUP-08，W01 照 mockup 列「寄送失敗」）----
+// 追問類由 followup-manage 給 W01，這裡不帶，免得列兩次
 async function quoteTodos({ db, src, code }) {
   const base = await db.readBaseDate(src)
   const data = await db.loadData(src, code)
-  const rows = guard(() => classify(data, base)).filter((r) => QUOTE_CATEGORIES.has(r.category))
+  const rows = guard(() => classify(data, base)).filter((r) => QUOTE_CATEGORIES.has(r.category) || r.label === SEND_FAILED)
   return response(200, {
     ok: true, base_date: base,
-    rows: rows.map(({ owner_id: ownerId, owner, category, case_no: caseNo, customer, date, todo }) => ({ owner_id: ownerId, owner, category, case_no: caseNo, customer, date, todo })),
+    rows: rows.map(({ owner_id: ownerId, owner, category, label, case_no: caseNo, customer, date, todo }) => ({ owner_id: ownerId, owner, category, label, case_no: caseNo, customer, date, todo })),
   })
 }
 

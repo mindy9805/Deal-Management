@@ -296,10 +296,26 @@ test('AC-11 給 W01 的報價三類：和同一個基準日週報 ⑦ 的報價�
     fromReport.map(({ category, case_no: no, customer, date, todo }) => ({ category, case_no: no, customer, date, todo })))
   // 每一列都有負責業務，W01 才能篩「只看我的」
   assert.ok(body.rows.every((r) => 'owner_id' in r && 'owner' in r))
-  // 只有報價三類，沒有追問或失敗類
+  // 只有報價三類，沒有追問或失敗類（這份假資料沒有寄送失敗；寄送失敗另見下一個測試，FUP-08）
   assert.ok(body.rows.every((r) => QUOTE_CATEGORIES.has(r.category)))
   // 也和 classify（週報 ⑦ 與 W01 共用的那一支）一致
   assert.equal(body.rows.length, classify(f.dataFor('T1'), BASE).filter((r) => QUOTE_CATEGORIES.has(r.category)).length)
+})
+
+test('FUP-08：給 W01 的清單也帶「寄送失敗」，和週報 ⑦ 同一支判斷；寄前擋下的、其他失敗類與追問不帶', async () => {
+  const mail_logs = [
+    { client_code: 'T1', case_id: 'c2', kind: 'followup', status: 'failed', error_code: 'gmail_rejected', error: '拒收', sent_at: '2026-10-13T02:00:00Z' },
+    { client_code: 'T1', case_id: 'c1', kind: 'quote', status: 'failed', error_code: 'no_contact', error: '沒有窗口信箱', sent_at: '2026-10-13T02:00:00Z' },
+  ]
+  const materials = [{ client_code: 'T1', file_name: '壞掉.m4a', status: 'failed', error: { code: 'read' }, case_id: null, uploaded_at: '2026-10-13T01:00:00Z' }]
+  const f = fixture({ role: 'sales', datasets: { T1: dataOf('T1', { mail_logs, materials }) } })
+  const { body } = await f.call({ action: 'quote_todos' })
+  const failed = body.rows.filter((r) => r.label === '寄送失敗')
+  const fromReport = classify(f.dataFor('T1'), BASE).filter((r) => r.label === '寄送失敗')
+  assert.equal(failed.length, 1)
+  assert.deepEqual(failed.map(({ case_no: no, date, todo }) => ({ case_no: no, date, todo })), fromReport.map(({ case_no: no, date, todo }) => ({ case_no: no, date, todo })))
+  assert.match(failed[0].todo, /^追問信寄送失敗/)
+  assert.ok(body.rows.every((r) => QUOTE_CATEGORIES.has(r.category) || r.label === '寄送失敗'), '讀取失敗、追問類不從這裡帶')
 })
 
 test('給 W01 的報價三類：只拿到自家的資料，讀的是登入者的公司（PERM-02、INV-1）', async () => {

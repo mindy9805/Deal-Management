@@ -3,15 +3,24 @@
 // RPT-03：物件的順序就是急迫程度，畫面照這個順序分表
 export const CATEGORIES = {
   violation: '違規', overdue: '追問逾期', due_today: '今天到期', quote_expired: '已過期報價', quote_due: '快到期報價',
-  reply_pending: '已回覆，待更新需求單', phone: '業務電話補件', due_unknown: '期限待確認',
+  reply_pending: '已回覆，待更新需求單', phone: '業務電話補件', send_failed: '寄送失敗', due_unknown: '期限待確認',
   suspicious: '可疑信', requirement: '待確認需求單', negotiation: '議價中',
 }
-// QUOTE-04、STG-04：週報後端 quote_todos 的分類。date 在違規是寄出日，其他兩類是有效期限
+// QUOTE-04、STG-04：週報後端 quote_todos 的分類。date 在違規是寄出日，其他兩類是有效期限；寄送失敗另外認（FUP-08）
 const QUOTE_KINDS = { 違規: 'violation', 已過期報價: 'quote_expired', 快到期: 'quote_due' }
 
+// FUP-08：寄送失敗的說明以信的種類開頭（weekly-report/rules.js mailFailureRows），報價信回 W07，追問與催辦回 W05
+const kindOf = (row) => (row.label === '寄送失敗' ? 'send_failed' : QUOTE_KINDS[row.category])
+
 export function quoteItems(rows) {
-  return rows.filter((row) => QUOTE_KINDS[row.category]).map((row, index) => {
-    const kind = QUOTE_KINDS[row.category]
+  return rows.filter(kindOf).map((row, index) => {
+    const kind = kindOf(row)
+    if (kind === 'send_failed') {
+      return {
+        id: `${row.case_no}:${kind}:${index}`, kind, page: String(row.todo).startsWith('報價信') ? 'w07' : 'w05',
+        case_no: row.case_no, customer_name: row.customer, owner_id: row.owner_id, owner: row.owner, note: row.todo, sent_on: row.date,
+      }
+    }
     return {
       id: `${row.case_no}:${kind}:${index}`, kind, page: 'w07',
       case_no: row.case_no, customer_name: row.customer, owner_id: row.owner_id, owner: row.owner, note: row.todo,

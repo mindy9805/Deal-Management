@@ -13,7 +13,8 @@ test('FUP-04：10/9 補假、週末與公司自訂假日從工作天排除', () 
   assert.equal(trackingStatus('2026-10-14', '2026-10-14', days), 'due_today')
   assert.equal(trackingStatus('2026-10-13', '2026-10-14', days), 'overdue')
   assert.equal(trackingStatus('2026-10-09', '2026-10-11', days), 'waiting')
-  assert.equal(addWorkdays('2026-10-15', 3, days), null)
+  // FUP-09：表只到 10/16，之後只跳週末（10/17、10/18），不再回 null；註記另見 uncovered.test.js
+  assert.equal(addWorkdays('2026-10-15', 3, days), '2026-10-20')
 })
 
 test('FUP-01、REQ-14：一封逐條問，約值與業務主動選的衝突才進內文', () => {
