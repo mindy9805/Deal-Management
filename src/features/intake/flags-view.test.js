@@ -2,7 +2,7 @@
 // 規則：SEC-01、SEC-03、PERM-03。只用虛構資料。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canDecide, canHandle, decisionProblem, flagRows, flagStatus, newAddressChoices, reasonText, swapStatus, taipeiTime } from './flags-view.js'
+import { canDecide, canHandle, decisionProblem, flagRows, flagStatus, newAddressChoices, originalNumber, reasonText, swapStatus, taipeiTime } from './flags-view.js'
 import { isUnfinished } from './view-core.js'
 
 const row = (o) => ({ id: 'm1', kind: 'email', status: 'done', assign_status: 'auto', case_id: 'c1', storage_path: 'x', screened_at: '2026-10-14T00:00:00Z', suspicious: true, contact_change: null, suspicious_handled_at: null, ...o })
@@ -89,4 +89,12 @@ test('按確認前要有查證時間、結果、原電話和選好的信箱；�
 
 test('查證時間一律當台北時間記，換時區的瀏覽器也一樣（NFR-01）', () => {
   assert.equal(taipeiTime('2026-10-14T10:00'), '2026-10-14T10:00:00+08:00')
+})
+
+test('原電話欄位寫了兩支時，只顯示資料庫比對過的第一支（SEC-03）', () => {
+  assert.equal(originalNumber('0900-000-000 改 0911-111-111'), '0900-000-000')
+  assert.equal(originalNumber('０９００-０００-０００、0911111111'), '0900-000-000')
+  assert.equal(originalNumber('(02) 0000-0000 分機 12'), '(02) 0000-0000')
+  assert.equal(originalNumber('+886 900 000 000'), '+886 900 000 000')
+  assert.equal(originalNumber(null), null)
 })

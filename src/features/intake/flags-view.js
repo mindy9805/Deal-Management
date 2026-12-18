@@ -56,3 +56,10 @@ export function decisionProblem({ decision, email, checkedAt, result, phone }) {
 
 // datetime-local 欄位沒有時區；系統一律用台北時間顯示，存的時候也當台北時間（NFR-01）
 export const taipeiTime = (local) => `${local}:00+08:00`
+
+// 需求單的電話欄位可能寫了不只一支。資料庫只比對過第一支（連續 8 碼以上），畫面也只給那一支，
+// 免得信裡給的號碼跟著被當成原電話（SEC-03）
+export function originalNumber(shown) {
+  if (!shown) return null
+  return String(shown).normalize('NFKC').match(/(?:\+|\()?\d[\d ()-]{6,}\d/)?.[0] ?? String(shown)
+}

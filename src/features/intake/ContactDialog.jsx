@@ -8,7 +8,7 @@ import { dateTime } from '../../lib/format.js'
 import { pathOf } from '../../lib/roles.js'
 import { supabase } from '../../lib/supabase.js'
 import { Field, Notice } from '../settings/ui.jsx'
-import { decisionProblem, newAddressChoices, swapStatus, taipeiTime } from './flags-view.js'
+import { decisionProblem, newAddressChoices, originalNumber, swapStatus, taipeiTime } from './flags-view.js'
 
 // onDecide(id, { decision, email, name, checkedAt, result }) 成功就完成，失敗丟出錯誤
 export default function ContactDialog({ material, caseRow, caseLabel, canDecide, onDecide, onClose }) {
@@ -32,7 +32,7 @@ export default function ContactDialog({ material, caseRow, caseLabel, canDecide,
     supabase.rpc('case_original_phone', { p_case_id: caseRow.id }).then(({ data, error: e }) => {
       if (!active) return
       if (e) setError('原電話讀不到，請重新整理')
-      setPhone(e ? null : data)
+      setPhone(e ? null : originalNumber(data))
     })
     return () => {
       active = false
