@@ -68,3 +68,9 @@ test('試算與報價的後端不讀素材：可疑信影響不到金額（SEC-0
     }
   }
 })
+
+test('「以後請用新信箱」這種說法，AI 沒完成時關鍵字也要抓到（SEC-03）', () => {
+  for (const text of ['以後請用新信箱 new@example.test。', '之後麻煩改用新的信箱聯絡。']) {
+    assert.deepEqual(keywordFindings('', text).map((f) => f.type), ['change_recipient'], text)
+  }
+})

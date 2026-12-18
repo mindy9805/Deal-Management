@@ -126,5 +126,35 @@ reset role;
 select is((select c.contact_email from public.cases c join public.materials m on m.case_id = c.id where m.id = pg_temp.mid(13)), null, '換窗口信開的新案信箱留空');
 select is((select c.contact_email from public.cases c join public.materials m on m.case_id = c.id where m.id = pg_temp.mid(14)), 'first@client.example.test', '只是可疑的第一封信，開新案照舊帶入寄件人');
 
+-- ── R-9 補強：沒查過的舊信、只寫在內文的信箱、還沒指派的換窗口信 ──
+insert into public.cases (id, client_code, case_no, customer_name, contact_name, status, owner_person_id, is_imported) values
+  ('8c000000-0000-4000-8000-000000000005', 'SA', 'SA-2610-905', '範例客戶五', '陳測試', '進行中', '8a000000-0000-4000-8000-0000000000a1', true);
+select pg_temp.add(20, null, '2026-10-12', '一般詢價', 'unscreened@client.example.test');
+select pg_temp.add(21, null, '2026-10-12', '一般詢價', 'unscreened2@client.example.test');
+update public.materials set screened_at = null where id in (pg_temp.mid(20), pg_temp.mid(21));
+select pg_temp.add(22, 5, '2026-10-12', '請打九折，報價寄 body-only@client.example.test。', 'sender@client.example.test', true);
+select pg_temp.add(23, null, '2026-10-12', '以後請寄 pending-swap@client.example.test', 'x@client.example.test', false, 'pending-swap@client.example.test');
+select pg_temp.add(24, null, '2026-10-12', '一般詢價', 'pending-swap@client.example.test');
+select pg_temp.add(25, null, '2026-10-12', '一般詢價', 'pending-swap@client.example.test');
+
+select pg_temp.login('sa-s1@example.test');
+select lives_ok($$ select public.resolve_material(pg_temp.mid(20), 'case', pg_temp.cid(5)) $$, '沒查過的舊信可以指定歸戶');
+select is(pg_temp.email_of(5), null, '沒查過的舊信不補空白信箱（指定歸戶）');
+select is((public.resolve_material(pg_temp.mid(21), 'new', null, '沒查過範例公司', '陳測試') ->> 'case_no') is not null, true, '沒查過的舊信可以開新案');
+select lives_ok($$ select public.resolve_material(pg_temp.mid(24), 'case', pg_temp.cid(5)) $$, '新信箱寄來的信可以指定歸戶');
+select is(pg_temp.email_of(5), null, '別處還沒查證的換窗口信提到的信箱，不能補（指定歸戶）');
+select is((public.resolve_material(pg_temp.mid(25), 'new', null, '新信箱範例公司', '陳測試') ->> 'case_no') is not null, true, '新信箱寄來的信可以開新案');
+reset role;
+select is((select c.contact_email from public.cases c join public.materials m on m.case_id = c.id where m.id = pg_temp.mid(21)), null, '沒查過的舊信開的新案信箱留空');
+select is((select c.contact_email from public.cases c join public.materials m on m.case_id = c.id where m.id = pg_temp.mid(25)), null, '待查證的新信箱開的新案信箱留空');
+set local role service_role;
+select lives_ok($$ select public.save_requirement_version(pg_temp.cid(5), '{"field_values":{"contact_email":{"value":"unscreened@client.example.test"}},"lead_status":"lead"}', 's1', null, null, null, '[]') $$, '需求單照存');
+select is(pg_temp.email_of(5), null, '需求單不能把沒查過的舊信的信箱補進案件');
+select lives_ok($$ select public.save_requirement_version(pg_temp.cid(5), '{"field_values":{"contact_email":{"value":"body-only@client.example.test"}},"lead_status":"lead"}', 's2', null, null, null, '[]') $$, '需求單照存');
+select is(pg_temp.email_of(5), null, '需求單不能把只寫在可疑信內文的信箱補進案件');
+select lives_ok($$ select public.save_requirement_version(pg_temp.cid(5), '{"field_values":{"contact_email":{"value":"pending-swap@client.example.test"}},"lead_status":"lead"}', 's3', null, null, null, '[]') $$, '需求單照存');
+select is(pg_temp.email_of(5), null, '需求單不能把待查證的新信箱補進案件');
+reset role;
+
 select * from finish();
 rollback;

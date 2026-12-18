@@ -259,3 +259,8 @@ test('換窗口信開的新案信箱留空；只是可疑的第一封信照舊�
   const bad = plan([mail(['範例旅行社'], '杜測試', 'du@travel.example.test', { suspicious: true })])
   assert.equal(bad.cases[0].contact_email, 'du@travel.example.test')
 })
+
+test('別的換窗口信提到、還沒查證的信箱，開新案也不帶入（SEC-03、R-9）', () => {
+  const p = planMatches({ materials: [mail(['範例旅行社'], '杜測試', 'new@travel.example.test')], cases: [], aliases: ALIASES, settled: [], client, newId: () => 'x', blockedEmails: ['new@travel.example.test'] })
+  assert.equal(p.cases[0].contact_email, null)
+})

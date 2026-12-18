@@ -30,18 +30,37 @@ as $$
   select regexp_replace(regexp_replace(normalize(coalesce(p_text, ''), NFKC), '\+\s*886[\s-]*', '0', 'g'), '[\s()-]', '', 'g')
 $$;
 
--- 這個信箱是不是「不能自己補進案件」：只來自可疑信，或出現在還沒查證成立的換窗口信（SEC-01、SEC-03）
-create function app.tainted_email(p_case_id uuid, p_email text) returns boolean
+-- 文字裡有沒有「這一個」信箱（整個相同才算，不比對片段）
+create function app.has_email(p_text text, p_email text) returns boolean
+language sql immutable set search_path = ''
+as $$
+  select exists (
+    select 1 from regexp_matches(lower(coalesce(p_text, '')), '[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+', 'g') as x (m)
+    where x.m[1] = lower(p_email))
+$$;
+
+-- 這家公司還沒查證成立的換窗口信提到的信箱；不管那封信有沒有歸戶都算（SEC-03）
+create function app.pending_swap_email(p_client text, p_email text) returns boolean
 language sql stable set search_path = ''
 as $$
   select exists (
-      select 1 from public.materials m
-      where m.case_id = p_case_id and m.contact_change is not null and m.contact_decision is distinct from 'changed'
-        and (m.contact_change -> 'emails') ? lower(p_email))
-    or (
-      exists (select 1 from public.materials m where m.case_id = p_case_id and m.suspicious and lower(m.identity ->> 'email') = lower(p_email))
-      and not exists (select 1 from public.materials m
-        where m.case_id = p_case_id and not m.suspicious and m.contact_change is null and lower(m.identity ->> 'email') = lower(p_email)))
+    select 1 from public.materials m
+    where m.client_code = p_client and m.contact_change is not null and m.contact_decision is distinct from 'changed'
+      and (m.contact_change -> 'emails') ? lower(p_email))
+$$;
+
+-- 這個信箱是不是「不能自己補進案件」：是還沒查證的新信箱，
+-- 或在本案只出現在可疑信、還沒做可疑檢查的來信（寄件人或內文）（SEC-01、SEC-03）
+create function app.tainted_email(p_case_id uuid, p_email text) returns boolean
+language sql stable set search_path = ''
+as $$
+  with seen as (
+    select m.suspicious or (m.kind = 'email' and m.screened_at is null) as bad, m.contact_change is null as no_swap
+    from public.materials m
+    where m.case_id = p_case_id and (lower(m.identity ->> 'email') = lower(p_email) or app.has_email(m.content ->> 'text', p_email))
+  )
+  select exists (select 1 from public.cases c where c.id = p_case_id and app.pending_swap_email(c.client_code, p_email))
+    or (exists (select 1 from seen where bad) and not exists (select 1 from seen where not bad and no_swap))
 $$;
 
 -- 查證用的原電話（SEC-03）：換窗口信之前的素材裡有的號碼，或業務手動填、而且沒出現在換窗口信和之後素材的號碼
@@ -93,7 +112,14 @@ begin
   where m.id = p_material_id and m.client_code = app.current_client_code()
   for update;
   if v_m.id is null or app.current_person_id() is null or app.current_system_role() not in ('sales', 'manager')
-     or not exists (select 1 from public.cases c where c.id = v_m.case_id and c.client_code = v_m.client_code and c.owner_person_id = app.current_person_id()) then
+     then
+    raise exception using errcode = '42501', message = '只有這個案件的負責業務能操作';
+  end if;
+  -- 連案件一起鎖住再看負責人：改派要等這裡做完，已經改派走的人按不了
+  perform 1 from public.cases c
+  where c.id = v_m.case_id and c.client_code = v_m.client_code and c.owner_person_id = app.current_person_id()
+  for no key update;
+  if not found then
     raise exception using errcode = '42501', message = '只有這個案件的負責業務能操作';
   end if;
   return v_m;
@@ -210,10 +236,11 @@ begin
     end if;
     -- 案件還沒有信箱，而且是同一個人才補：姓名相同，或其中一邊只寫了姓和稱呼。已經有的不覆蓋（R-8、FUP-02、SEC-03）。
     -- 素材的信箱由程式讀（來信是寄件人，錄音與筆記是內文唯一的外部信箱），不是 AI 給的。
-    -- 可疑信和換窗口信的信箱不能補（SEC-01、SEC-03；步驟 8 R-9）
+    -- 可疑信、換窗口信、還沒查過的舊信不能補信箱（SEC-01、SEC-03；步驟 8 R-9）
     update public.cases c set contact_email = v_m.identity ->> 'email'
     where c.id = v_case_id and c.contact_email is null and c.contact_name ~ '^[一-鿿]'
-      and not v_m.suspicious and v_m.contact_change is null and not app.tainted_email(v_case_id, v_m.identity ->> 'email')
+      and not v_m.suspicious and v_m.contact_change is null and (v_m.kind <> 'email' or v_m.screened_at is not null)
+      and not app.tainted_email(v_case_id, v_m.identity ->> 'email')
       and exists (
         select 1 from (select app.bare_name(c.contact_name) as a, app.bare_name(coalesce(v_m.identity ->> 'contact', v_m.content -> 'from' ->> 'name')) as b) n
         where n.a <> '' and (n.a = n.b or (left(n.a, 1) = left(n.b, 1) and 1 in (length(n.a), length(n.b))))
@@ -229,7 +256,9 @@ begin
     v_case_id := gen_random_uuid();
     -- 信箱只用程式從素材讀到的，不採用前端傳的值（FUP-02、INV-4）
     v_case_no := app.open_case(v_client, v_case_id, v_name, btrim(p_contact_name),
-      case when v_m.contact_change is null then v_m.identity ->> 'email' end, v_m.material_date, null);  -- 換窗口信開的新案信箱留空（R-9）
+      case when v_m.contact_change is null and (v_m.kind <> 'email' or v_m.screened_at is not null)
+        and not app.pending_swap_email(v_client, v_m.identity ->> 'email') then v_m.identity ->> 'email' end,
+      v_m.material_date, null);  -- 換窗口信、待查證的新信箱、還沒查過的舊信開的新案，信箱留空（R-9）
   elsif p_choice is distinct from 'not_ours' then
     raise exception using errcode = '22023', message = '請選歸到哪裡';
   end if;
@@ -345,7 +374,7 @@ begin
   if v_email is not null and position('@' in v_email) < 2 then
     v_email := null;
   end if;
-  -- SEC-01、SEC-03（步驟 8 R-9）：只來自可疑信或還沒查證成立的換窗口信的信箱，不能補進案件
+  -- SEC-01、SEC-03（步驟 8 R-9）：只來自可疑信、沒查過的舊信，或還沒查證成立的新信箱，不能補進案件
   if v_email is not null and app.tainted_email(v_case.id, v_email) then
     v_email := null;
   end if;
@@ -358,6 +387,6 @@ begin
 end $$;
 
 -- 新函式預設任何人都能執行，全部收回，再逐一開放（PERM-02）
-revoke all on function app.phone_digits(text), app.tainted_email(uuid, text), app.original_phone(uuid), app.lock_owned_material(uuid) from public, anon, authenticated;
+revoke all on function app.phone_digits(text), app.has_email(text, text), app.pending_swap_email(text, text), app.tainted_email(uuid, text), app.original_phone(uuid), app.lock_owned_material(uuid) from public, anon, authenticated;
 revoke all on function public.case_original_phone(uuid), public.mark_suspicious_handled(uuid, text), public.decide_contact_change(uuid, text, text, text, timestamptz, text) from public, anon, authenticated;
 grant execute on function public.case_original_phone(uuid), public.mark_suspicious_handled(uuid, text), public.decide_contact_change(uuid, text, text, text, timestamptz, text) to authenticated;

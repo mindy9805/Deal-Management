@@ -166,7 +166,7 @@ export function planMatches({ materials, settled, cases, aliases, client, newId,
     const official = companies.map(table.official).find(Boolean)
     const formal = longest(companies.filter((n) => n.endsWith('公司')))
     const name = official ?? formal ?? longest(companies)
-    const c = { id: newId(), customer_name: name, contact_name: contact, contact_email: m.contact_change ? null : email, key: table.key(name), sure: Boolean(official ?? formal) }
+    const c = { id: newId(), customer_name: name, contact_name: contact, contact_email: m.contact_change || blocked.has(email) ? null : email, key: table.key(name), sure: Boolean(official ?? formal) }
     open.push(c)
     created.set(c.id, [])
     done(m, c)
