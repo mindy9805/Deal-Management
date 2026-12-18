@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addWorkdays, trackingStatus } from './workdays.js'
 import { makeLetter, replyPending, resolveMode } from './rules.js'
+import { buildRequirement } from '../requirement/rules/build.js'
+import { FICTION } from '../requirement/rules/fiction.fixture.js'
 
 const days = new Map(Array.from({ length: 11 }, (_, i) => [`2026-10-${String(i + 6).padStart(2, '0')}`, i === 3 ? 2 : 0]))
 
@@ -49,6 +51,61 @@ test('FUP-01：共用啟動日欄位的說明有開工用語時，在對外信�
   const letter = makeLetter({ caseRow: { case_no: 'T-001' }, config, requirement })
   assert.match(letter.text, /1\. 預計啟動日（例如預計開工日）/)
   assert.equal(letter.missing[0].title, '預計啟動日')
+})
+
+test('FUP-01、REQ-13：缺渠道比例時只問一次比例，其他缺項仍逐條列出', () => {
+  const requirement = {
+    missing: [
+      { field_code: 'calls', name: '每小時通話量' },
+      { field_code: 'messages', name: '每小時訊息量' },
+      { field_code: 'budget', name: '預算' },
+    ],
+    field_values: {
+      calls: { missing_reason: '電話與文字的比例', note: '客戶提供合計 123，沒有說明比例' },
+      messages: { missing_reason: '電話與文字的比例' },
+    },
+  }
+  const letter = makeLetter({ caseRow: { case_no: 'T-001' }, requirement })
+  assert.match(letter.text, /1\. 電話與文字的比例\n2\. 預算/)
+  assert.doesNotMatch(letter.text, /每小時|123/)
+  assert.deepEqual(letter.missing.map(({ code }) => code), ['calls', 'messages', 'budget'])
+})
+
+test('FUP-01、REQ-13、REQ-14：約值不採用有衝突的合計拆分，選項外的值留給 W04', () => {
+  const letter = makeLetter({
+    caseRow: { case_no: 'T-001' }, config: { content: FICTION },
+    requirement: { field_values: {
+      stems_a: { value: 60, approx: true, basis: 'split' },
+      stems_b: { value: 40, approx: true, basis: 'material' },
+      kind: { value: '選項外的花種', off_option: true },
+    } },
+    conflicts: [{ field_code: 'stems_total' }, { field_code: 'kind' }],
+    selected: ['stems_total', 'kind'],
+  })
+  assert.deepEqual(letter.selected, ['stems_total'])
+  assert.deepEqual(letter.approximate, ['宅配數量：約 40 束'])
+  assert.match(letter.text, /總束數（自取＋宅配）的正確內容/)
+  assert.doesNotMatch(letter.text, /60|花種/)
+})
+
+test('FUP-01、REQ-13：兩組合計共用欄位時，保留由無衝突那組拆出的約值', () => {
+  const content = { ...FICTION, derived: [...FICTION.derived, { code: 'alternate_total', name: '備用總束數', formula: 'stems_a + stems_b' }] }
+  const primary = { field_code: 'stems_total', value_text: '約 100 束', shares: [{ field_code: 'stems_a', text: '六成' }] }
+  const alternate = { field_code: 'alternate_total', value_text: '90 束' }
+  const oldAlternate = { field_code: 'alternate_total', value_text: '78 束' }
+  const mail = (i, candidates) => ({
+    id: `mail-${i}`, kind: 'email', file_name: `mail-${i}`, date: `2026-10-0${i + 1}`,
+    candidates: candidates.map((item) => ({ ...item, speaker: 'customer', excerpt: candidates.map(({ value_text }) => value_text).join('；') })),
+  })
+  for (const materials of [
+    [mail(0, [oldAlternate]), mail(1, [primary]), mail(2, [alternate])],
+    [mail(0, [oldAlternate]), mail(1, [primary, alternate])],
+  ]) {
+    const built = buildRequirement({ content, materials })
+    assert.deepEqual(built.conflicts.map(({ field_code }) => field_code), ['alternate_total'])
+    const letter = makeLetter({ caseRow: { case_no: 'T-001' }, config: { content }, requirement: { field_values: built.fields }, conflicts: built.conflicts })
+    assert.deepEqual(letter.approximate, ['自取數量：約 60 束', '宅配數量：約 40 束'])
+  }
 })
 
 test('FUP-07：部分回覆停止這輪逾期，最新需求單更新後才開新一輪', () => {

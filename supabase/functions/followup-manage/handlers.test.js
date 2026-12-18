@@ -3,10 +3,14 @@ import assert from 'node:assert/strict'
 import { createMailer } from '../_shared/mail/mailer.js'
 import { mailData } from '../_shared/mail/fixtures.js'
 import { recipientsOf } from '../_shared/mail/message.js'
+import { buildRequirement } from '../requirement/rules/build.js'
+import { FICTION } from '../requirement/rules/fiction.fixture.js'
 import { handleFollowup } from './handlers.js'
 import { shiftDay } from './workdays.js'
 
-function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14' } = {}) {
+const defaultFields = [{ code: 'date', name: '預計開工日' }, { code: 'budget', name: '預算' }]
+
+function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields } } = {}) {
   const caseRow = { id: 'case', case_no: 'T1-001', client_code: 'T1', contact_name: '林測試', contact_email: noContact ? null : 'window@client.example.test', status: '待補資料' }
   const owner = { id: 'owner', name: '測試業務', active: true, email: 't1-sales@example.test' }
   caseRow.owner_person_id = owner.id
@@ -17,7 +21,10 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
   let refuseFinish = false
   const delivered = []
   const allDays = new Map(Array.from({ length: 45 }, (_, i) => [shiftDay('2026-10-01', i), i === 8 ? 2 : 0]))
-  const cfg = { content: { reminders: [{ code: 'followup_workdays', value: '3' }] } }
+  const cfg = { content: {
+    ...content,
+    reminders: [{ code: 'followup_workdays', value: '3' }],
+  } }
   const store = {
     whoami: async (token) => ({ person: { id: token }, client: { code: token === 'other-company' ? 'T2' : 'T1' }, role: token === 'manager' ? 'manager' : 'sales' }),
     caseOf: async (_, code) => code === 'T1' ? caseRow : null,
@@ -27,7 +34,7 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
     mode: async () => mode,
     hasSuspicious: async () => flagged,
     config: async () => cfg,
-    conflicts: async () => [],
+    conflicts: async () => conflicts,
     calendar: async () => ({ official: allDays, custom: new Set() }),
     settings: async () => settings,
     log: async (token, id) => log?.ref_id === id ? log : null,
@@ -103,6 +110,69 @@ test('FLOW-03、FUP-02、FUP-03：自動寄、強制預覽、未指派及無窗�
   assert.equal((await phone.run('view')).body.view.can_record_call, true)
   assert.equal((await phone.run('begin')).body.sent, true)
   assert.deepEqual(phone.getLog().original_to, [])
+})
+
+test('FUP-01、FLOW-03：勾選同時列在缺項的衝突，只問一次且強制預覽', async () => {
+  const system = setup({ mode: 'auto', conflicts: [{ field_code: 'budget', candidates: ['內部備註'] }, { field_code: 'budget' }] })
+  const { preview } = (await system.run('begin', { selected: ['budget', 'budget', 'unknown'] })).body
+  assert.equal(system.delivered.length, 0)
+  assert.equal(preview.mode, 'preview')
+  assert.deepEqual(preview.selected, ['budget'])
+  assert.match(preview.text, /1\. 預計開工日\n2\. 請告訴我們預算的正確內容/)
+  assert.equal(preview.text.match(/預算/g)?.length, 1)
+  assert.doesNotMatch(preview.text, /內部備註/)
+  assert.equal((await system.run('send', sendArgs(preview))).body.sent, true)
+})
+
+test('FUP-01、FLOW-03、REQ-13：合計有衝突時可勾選，預覽只放中性問句和一條比例', async () => {
+  const requirement = buildRequirement({ content: FICTION, materials: ['80 束', '100 束'].map((value_text, i) => ({
+    id: `mail-${i}`, kind: 'email', file_name: `mail-${i}`, date: `2026-10-0${i + 1}`,
+    candidates: [{ field_code: 'stems_total', speaker: 'customer', excerpt: value_text, value_text }],
+  })) })
+  const system = setup({ mode: 'auto', conflicts: requirement.conflicts, content: FICTION })
+  Object.assign(system.version, { missing: requirement.missing, field_values: requirement.fields })
+  const { view } = (await system.run('view')).body
+  assert.deepEqual(view.conflicts, [{ code: 'stems_total', title: '總束數（自取＋宅配）' }])
+  const { preview } = (await system.run('begin', { selected: ['stems_total'] })).body
+  assert.equal(system.delivered.length, 0)
+  assert.equal(preview.mode, 'preview')
+  assert.deepEqual(preview.selected, ['stems_total'])
+  assert.match(preview.text, /請告訴我們總束數（自取＋宅配）的正確內容/)
+  assert.equal(preview.text.match(/自取與宅配的比例/g)?.length, 1)
+  assert.doesNotMatch(preview.text, /80|100/)
+})
+
+test('FLOW-03：勾選後衝突若已結清，仍讓業務先確認更新的預覽', async () => {
+  const conflicts = [{ field_code: 'budget' }]
+  const system = setup({ mode: 'auto', conflicts })
+  const { view } = (await system.run('view')).body
+  assert.deepEqual(view.conflicts.map(({ code }) => code), ['budget'])
+  conflicts[0].resolved_at = '2026-10-14T09:00:00Z'
+  const { preview } = (await system.run('begin', { selected: ['budget'] })).body
+  assert.equal(system.delivered.length, 0)
+  assert.equal(preview.mode, 'preview')
+  assert.deepEqual(preview.selected, [])
+  assert.doesNotMatch(preview.text, /預算的正確內容/)
+  assert.equal((await system.run('send', sendArgs(preview))).body.sent, true)
+})
+
+test('FUP-02、FLOW-03：窗口仍待確認時強制預覽，只採用登記信箱，寄出前變更則重新預覽', async () => {
+  const system = setup({ mode: 'auto' })
+  system.version.field_values.contact_email = { value: 'pending@client.example.test' }
+  const override = { to: 'other@example.test', cc: 'cc@example.test' }
+  const { preview } = (await system.run('begin', override)).body
+  assert.equal(preview.mode, 'preview')
+  assert.match(preview.text, /原收件人：林測試 <window@client.example.test>/)
+  assert.doesNotMatch(preview.text, /pending@|other@|cc@/)
+  system.caseRow.contact_email = system.version.field_values.contact_email.value
+  const refreshed = (await system.run('send', { ...sendArgs(preview), ...override })).body
+  assert.equal(refreshed.changed, true)
+  assert.match(refreshed.preview.text, /原收件人：林測試 <pending@client.example.test>/)
+  assert.equal(system.delivered.length, 0)
+  assert.equal((await system.run('send', { ...sendArgs(refreshed.preview), ...override })).body.sent, true)
+  assert.deepEqual(system.getLog().original_to, ['pending@client.example.test'])
+  assert.deepEqual(system.getLog().original_cc, ['t1-sales@example.test'])
+  assert.deepEqual(recipientsOf(system.delivered[0]), { to: ['box@example.test'], cc: ['box@example.test'], other: [] })
 })
 
 test('FUP-04、FUP-08：催辦必預覽，寄成後若紀錄尚未完成，可接續原封而不用再寄', async () => {
