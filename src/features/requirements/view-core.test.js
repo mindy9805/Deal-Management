@@ -506,3 +506,13 @@ test('view-core.js 沒有產業名稱，也沒有設定檔的欄位代碼或三�
     assert.ok(!text.includes(word), `view-core.js 不應該出現「${word}」`)
   }
 })
+
+test('buildHistory：登記回覆和電話補件寫成白話，看得到回覆日和通話內容（FUP-03、FUP-07、STG-06）', () => {
+  const base = { from_value: null, to_value: null, detail: null, acting_person_id: 'p-sales', login_email: null }
+  const rows = buildHistory([
+    { ...base, id: 2, entity: 'case', action: 'followup_phone_recorded', detail: { note: '窗口說週五給信箱' }, at: '2026-10-14T02:00:00+00:00' },
+    { ...base, id: 1, entity: 'followup', action: 'followup_reply_recorded', to_value: '2026-10-14', at: '2026-10-14T01:00:00+00:00' },
+  ], people, defs)
+  assert.deepEqual(rows.map((row) => row.text), ['電話補件通話紀錄：窗口說週五給信箱', '登記客戶回覆（回覆日 2026-10-14）'])
+})
+

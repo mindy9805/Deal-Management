@@ -57,7 +57,13 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
     },
     release: async () => { drafts.at(-1).send_claim = null },
     calcReady: async () => ({ ready: false }),
+    recordReply: async (args) => {
+      Object.assign(drafts.find((row) => row.id === args.p_followup_id), { status: 'replied', replied_on: args.p_reply_on, reply_version_no: version.version_no })
+      return true
+    },
+    recordCall: async (args) => { calls.push(args); return true },
   }
+  const calls = []
   const mail = createMailer({
     cronSecret: () => '',
     store: {
@@ -74,7 +80,7 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
     gmail: { send: async (raw) => { delivered.push(raw); return { id: 'msg', threadId: 'thread' } } },
   })
   const run = (action, extra = {}, token = 'owner') => handleFollowup(store, token, { case_no: caseRow.case_no, action, ...extra }, mail)
-  return { run, delivered, drafts, version, caseRow, setFinishFailure: (value) => { refuseFinish = value }, getLog: () => log }
+  return { run, delivered, drafts, version, caseRow, calls, setFinishFailure: (value) => { refuseFinish = value }, getLog: () => log }
 }
 
 const sendArgs = (p) => ({ draft_id: p.draft_id, revision: p.revision, intent: p.kind, selected: p.selected })
@@ -202,4 +208,53 @@ test('FUP-07：已回覆退出逾期，更新需求單後只問剩餘項目', as
   const { preview } = (await system.run('begin')).body
   assert.match(preview.text, /1\. 預算/)
   assert.doesNotMatch(preview.text, /預計開工日/)
+})
+
+const sentRound = (fields = {}) => ({ id: 'old', kind: 'followup', status: 'sent', seq: 1, sent_on: '2026-10-07', ...fields })
+
+test('FUP-03、STG-06：通話紀錄要有內容才存，只有負責業務能存；有窗口信箱的案件不給電話補件', async () => {
+  const phone = setup({ noContact: true })
+  assert.equal((await phone.run('call', { note: '   ' })).status, 400)
+  assert.equal((await phone.run('call', { note: '窗口說週五給信箱' }, 'manager')).status, 403)
+  assert.equal(phone.calls.length, 0)
+  assert.equal((await phone.run('call', { note: '  窗口說週五給信箱  ' })).body.call_saved, true)
+  assert.deepEqual(phone.calls.map((row) => row.p_note), ['窗口說週五給信箱'])
+  assert.equal((await setup().run('view')).body.view.can_record_call, false)
+})
+
+test('FUP-07：登記回覆後停算逾期、催辦收起來；對到舊的那封會要求重新整理', async () => {
+  const system = setup({ previous: sentRound() })
+  assert.equal((await system.run('view')).body.view.can_remind, true)
+  assert.equal((await system.run('reply', { followup_id: 'other', replied_on: '2026-10-14' })).status, 409)
+  assert.equal((await system.run('reply', { followup_id: 'old', replied_on: '2026-10-14' })).body.reply_saved, true)
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.tracking, view.can_remind, view.can_record_reply], ['reply_pending', false, false])
+})
+
+test('FUP-04、FUP-01：系統寄過的追問逾期後催辦，信裡逐條列缺項，到期日從催辦寄出日重算', async () => {
+  const system = setup({ previous: sentRound() })
+  const { preview } = (await system.run('preview', { intent: 'overdue' })).body
+  assert.equal(preview.kind, 'overdue')
+  assert.match(preview.subject, /T1-001 再請協助確認待補資料/)
+  assert.match(preview.text, /1\. 預計開工日\n2\. 預算/)
+  assert.equal(system.delivered.length, 0)
+  assert.equal((await system.run('send', sendArgs(preview))).body.due_date, '2026-10-19')
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.tracking, view.can_remind, view.history[0].kind, view.history[0].due_date], ['waiting', false, 'overdue', '2026-10-19'])
+})
+
+test('FUP-04：催辦那封又逾期時，不再給第二次催辦', async () => {
+  const system = setup({ previous: sentRound({ kind: 'overdue', seq: 2 }) })
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.tracking, view.can_remind], ['overdue', false])
+  assert.equal((await system.run('preview', { intent: 'overdue' })).status, 409)
+})
+
+test('FUP-07：只回一部分，更新需求單後寄下一封，到期日從新信寄出日重算', async () => {
+  const system = setup({ previous: sentRound({ status: 'replied', replied_on: '2026-10-08', reply_version_no: 1 }) })
+  Object.assign(system.version, { id: 'v2', version_no: 2, missing: [{ field_code: 'budget', name: '預算' }] })
+  const { preview } = (await system.run('begin')).body
+  assert.equal((await system.run('send', sendArgs(preview))).body.due_date, '2026-10-19')
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.tracking, view.can_record_reply, view.history.map((row) => row.status)], ['waiting', true, ['waiting', 'replied']])
 })
