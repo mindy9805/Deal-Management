@@ -75,13 +75,13 @@ function dataFailure(error) {
   return problem(500, '需求單處理失敗，請稍後再試')
 }
 
-async function build({ db, provider }, token, { who, caseRow }) {
+async function build({ db, provider, fallback, sleep }, token, { who, caseRow }) {
   const [materials, latest] = await Promise.all([db.readMaterials(token, caseRow), db.readLatest(token, caseRow)])
   if (materials.length === 0) return problem(409, '這個案件還沒有素材可以整理，請先到 W02 上傳素材')
   const config = await db.readConfig(token, caseRow, latest)
   if (!config?.content) return problem(409, '找不到這家公司生效的設定檔，請總經理到 W10 確認')
 
-  const ai = createAi({ cache: db.aiCache(caseRow.client_code), provider })
+  const ai = createAi({ cache: db.aiCache(caseRow.client_code), provider, fallback, sleep, retryWaits: [2000, 4000] })
   // suspicious 只給規則程式標記出處（SEC-02）；不交給 AI，AI 的問題與快取不變（SEC-01、NFR-01）
   const sources = materials.map((m) => ({ id: m.id, kind: m.kind, file_name: m.file_name, date: m.material_date, content: m.content, suspicious: m.suspicious === true }))
   const extracted = await buildCase({ ai, clientCode: caseRow.client_code, content: config.content, materials: sources })
@@ -136,7 +136,7 @@ async function save({ db }, token, { who, caseRow }, args) {
   return response(200, { ok: true, ...saved, lead_status: req.verdict === 'lead' ? 'lead' : 'missing' })
 }
 
-// deps：{ db, provider }（provider 是 AI 的供應者，測試時換成假的）
+// deps：{ db, provider, fallback? }（兩個都是 AI 的供應者，測試時換成假的；sleep 也只給測試換）
 export async function handleRequirement(deps, token, args) {
   const { db } = deps
   if (!token) return problem(401, '請先登入')

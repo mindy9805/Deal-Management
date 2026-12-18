@@ -111,3 +111,106 @@ test('Gemini：每種失敗分清楚，訊息不含金鑰與素材內容', async
   assert.equal((await kind(() => { called = true }, '')).kind, 'config')
   assert.equal(called, false, '沒有金鑰就不連出去')
 })
+
+// ── 503 時重試與備援型號（TECH-03、NFR-01；2026-12-18 展示前修正）──
+const busy = (status = 503) => new AiError('busy', 'AI 太忙或額度用完', null, { status })
+// answers 依呼叫順序回；最後一個會一直沿用
+const scripted = (model, answers) => {
+  const calls = []
+  return { model, calls, ask: async (q) => { calls.push(q); const a = answers[Math.min(calls.length, answers.length) - 1]; if (a instanceof Error) throw a; return a } }
+}
+function retrying(primary, fallback, { clock = () => 0, cache } = {}) {
+  const base = setup()
+  const waited = []
+  const logs = []
+  const make = () => createAi({ cache: cache ?? base.cache, provider: primary, fallback, retryWaits: [2000, 4000], sleep: async (ms) => void waited.push(ms), now: clock, log: (...a) => logs.push(a.join(' ')) })
+  return { ...base, ai: make(), make, waited, logs }
+}
+
+test('503：等 2 秒、4 秒再問，成功就用，存在主要型號下', async () => {
+  const primary = scripted('main', [busy(), busy(), GOOD])
+  const fallback = scripted('backup', [GOOD])
+  const s = retrying(primary, fallback)
+  assert.deepEqual(await s.ai.askJson(ASK), { output: GOOD, cached: false })
+  assert.deepEqual(s.waited, [2000, 4000])
+  assert.equal(fallback.calls.length, 0)
+  assert.equal(JSON.parse([...s.rows.keys()][0])[2], 'main')
+})
+
+test('一直 503：改問備援型號；之後同一份直接用快取，兩個型號都不再問（NFR-01）', async () => {
+  const primary = scripted('main', [busy()])
+  const fallback = scripted('backup', [GOOD])
+  const s = retrying(primary, fallback)
+  assert.deepEqual(await s.ai.askJson(ASK), { output: GOOD, cached: false })
+  assert.equal(primary.calls.length, 3)
+  assert.equal(fallback.calls.length, 1)
+  assert.equal(JSON.parse([...s.rows.keys()][0])[2], 'backup')
+  assert.deepEqual(await s.make().askJson(ASK), { output: GOOD, cached: true })
+  assert.equal(primary.calls.length, 3)
+  assert.equal(fallback.calls.length, 1)
+  assert.ok(s.logs.some((l) => l.includes('backup')) && !s.logs.some((l) => l.includes(ASK.text)), '紀錄有型號、沒有內文')
+})
+
+test('429、設定錯、回答不對：不重試、不改問', async () => {
+  for (const error of [busy(429), new AiError('config', 'x'), new AiError('bad_output', 'x'), new AiError('temporary', 'x')]) {
+    const primary = scripted('main', [error])
+    const fallback = scripted('backup', [GOOD])
+    const s = retrying(primary, fallback)
+    await assert.rejects(s.ai.askJson(ASK), (e) => e === error)
+    assert.equal(primary.calls.length, 1)
+    assert.equal(fallback.calls.length, 0)
+    assert.deepEqual(s.waited, [])
+  }
+})
+
+test('重試中變成別的錯誤就停，丟那個錯誤', async () => {
+  const quota = busy(429)
+  const primary = scripted('main', [busy(), quota])
+  const s = retrying(primary, scripted('backup', [GOOD]))
+  await assert.rejects(s.ai.askJson(ASK), (e) => e === quota)
+  assert.equal(primary.calls.length, 2)
+})
+
+test('備援型號也失敗（任何原因）：丟原本的 503，不存快取', async () => {
+  for (const other of [new AiError('config', 'AI 設定或金鑰不對（404）'), busy(), { names: 3 }, new TypeError('steps.filter is not a function')]) {
+    const s = retrying(scripted('main', [busy()]), scripted('backup', [other]))
+    await assert.rejects(s.ai.askJson(ASK), (e) => e instanceof AiError && e.kind === 'busy' && e.status === 503)
+    assert.equal(s.rows.size, 0)
+    assert.ok(s.logs.some((l) => l.includes('backup')))
+  }
+})
+
+test('超過 90 秒就不再開始新的呼叫：不問、不等、不改問（TECH-03）', async () => {
+  let t = 0
+  const primary = scripted('main', [busy()])
+  const fallback = scripted('backup', [GOOD])
+  const s = retrying(primary, fallback, { clock: () => t })
+  t = 91_000
+  await assert.rejects(s.ai.askJson(ASK), (e) => e.kind === 'busy' && e.status === 503)
+  assert.equal(primary.calls.length + fallback.calls.length, 0)
+  assert.deepEqual(s.waited, [])
+})
+
+test('很慢的 503 加上多份素材：最後一次呼叫仍在 90 秒前開始（150 秒上限）', async () => {
+  let t = 0
+  const starts = []
+  const slow = (model) => ({ model, ask: async () => { starts.push(t); t += 30_000; throw busy() } })
+  const base = setup()
+  const ai = createAi({ cache: base.cache, provider: slow('main'), fallback: slow('backup'), retryWaits: [2000, 4000], sleep: async (ms) => void (t += ms), now: () => t, log: () => {} })
+  for (const text of ['一', '二', '三', '四']) await assert.rejects(ai.askJson({ ...ASK, text }), (e) => e.status === 503)
+  assert.ok(starts.length > 0 && Math.max(...starts) < 90_000, JSON.stringify(starts))
+})
+
+test('超過時間後，已經有快取的素材照樣拿得到', async () => {
+  let t = 0
+  const s = retrying(scripted('main', [GOOD]), scripted('backup', [GOOD]), { clock: () => t })
+  await s.ai.askJson(ASK)
+  t = 200_000
+  assert.deepEqual(await s.ai.askJson(ASK), { output: GOOD, cached: true })
+})
+
+test('沒給 retryWaits 與 fallback：和原本一樣只問一次（material-import 不受影響）', async () => {
+  const s = setup([busy(), GOOD])
+  await assert.rejects(s.ai.askJson(ASK), (e) => e.status === 503)
+  assert.equal(s.calls.length, 1)
+})

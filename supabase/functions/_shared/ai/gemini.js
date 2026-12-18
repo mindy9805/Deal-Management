@@ -6,6 +6,8 @@ import { AiError } from './index.js'
 
 const URL_ = 'https://generativelanguage.googleapis.com/v1beta/interactions'
 export const MODEL = 'gemini-3.5-flash-lite'
+// 主要型號回 503 時的備援。2026-12-18 查官方型號表：穩定版小型模型；免費額度未逐條確認
+export const FALLBACK_MODEL = 'gemini-3.1-flash-lite'
 
 // 429 是哪一種限制：只認對方限制代號裡的「每日／每分鐘」，原文不帶出去（TECH-03）
 function limitOf(data) {
