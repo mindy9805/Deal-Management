@@ -53,3 +53,6 @@ export function decisionProblem({ decision, email, checkedAt, result, phone }) {
   if (!email) return '請選新的信箱'
   return null
 }
+
+// datetime-local 欄位沒有時區；系統一律用台北時間顯示，存的時候也當台北時間（NFR-01）
+export const taipeiTime = (local) => `${local}:00+08:00`

@@ -2,7 +2,7 @@
 // 規則：SEC-01、SEC-03、PERM-03。只用虛構資料。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canDecide, canHandle, decisionProblem, flagRows, flagStatus, newAddressChoices, reasonText, swapStatus } from './flags-view.js'
+import { canDecide, canHandle, decisionProblem, flagRows, flagStatus, newAddressChoices, reasonText, swapStatus, taipeiTime } from './flags-view.js'
 import { isUnfinished } from './view-core.js'
 
 const row = (o) => ({ id: 'm1', kind: 'email', status: 'done', assign_status: 'auto', case_id: 'c1', storage_path: 'x', screened_at: '2026-10-14T00:00:00Z', suspicious: true, contact_change: null, suspicious_handled_at: null, ...o })
@@ -85,4 +85,8 @@ test('按確認前要有查證時間、結果、原電話和選好的信箱；�
   assert.match(decisionProblem({ ...ok, email: '' }), /新的信箱/)
   assert.match(decisionProblem({ ...ok, phone: null }), /原窗口的電話/)
   assert.equal(decisionProblem({ ...ok, decision: 'kept', email: '', phone: null }), null)
+})
+
+test('查證時間一律當台北時間記，換時區的瀏覽器也一樣（NFR-01）', () => {
+  assert.equal(taipeiTime('2026-10-14T10:00'), '2026-10-14T10:00:00+08:00')
 })

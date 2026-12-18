@@ -8,7 +8,7 @@ import { dateTime } from '../../lib/format.js'
 import { pathOf } from '../../lib/roles.js'
 import { supabase } from '../../lib/supabase.js'
 import { Field, Notice } from '../settings/ui.jsx'
-import { decisionProblem, newAddressChoices, swapStatus } from './flags-view.js'
+import { decisionProblem, newAddressChoices, swapStatus, taipeiTime } from './flags-view.js'
 
 // onDecide(id, { decision, email, name, checkedAt, result }) 成功就完成，失敗丟出錯誤
 export default function ContactDialog({ material, caseRow, caseLabel, canDecide, onDecide, onClose }) {
@@ -46,7 +46,7 @@ export default function ContactDialog({ material, caseRow, caseLabel, canDecide,
     setSaving(true)
     setError(null)
     try {
-      await onDecide(material.id, { decision, email, name, checkedAt: new Date(checkedAt).toISOString(), result })
+      await onDecide(material.id, { decision, email, name, checkedAt: taipeiTime(checkedAt), result })
       setDone(decision)
     } catch (e) {
       setError(e.message)
@@ -87,7 +87,7 @@ export default function ContactDialog({ material, caseRow, caseLabel, canDecide,
         {done && (
           <Notice kind="success" label={done === 'changed' ? '已確認換窗口' : '已記錄：不換'}>
             {done === 'changed'
-              ? '案件的窗口信箱已經改了。請到需求單把窗口信箱改成同一個、重新確認，追問信才寄得出去。'
+              ? '案件的窗口信箱已經改了。請到需求單把窗口信箱改成同一個並重新確認；已確認的需求單和案件信箱不一樣時，系統會擋下寄信。'
               : '信箱沒有改。如果需求單帶到了這封信裡的信箱或電話，請到需求單改回原本的。'}
             {' '}
             <Button kind="text" to={pathOf('w04', { caseNo: caseRow.case_no })}>到需求單</Button>

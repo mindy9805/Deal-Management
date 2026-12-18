@@ -308,6 +308,7 @@ test('SEC-03、FLOW-03：換窗口還沒查證，自動寄出也改成預覽、�
   system.version.field_values = { contact_phone: { value: '0900-000-000' } }
   const { preview } = (await system.run('begin')).body
   assert.equal(preview.mode, 'preview')
+  assert.deepEqual(preview.to.map((person) => person.email), ['window@client.example.test'])
   assert.equal(system.attempts.length, 0, '沒有按寄出就不寄')
   assert.equal(system.caseRow.contact_email, 'window@client.example.test')
   const { view } = (await system.run('view')).body
