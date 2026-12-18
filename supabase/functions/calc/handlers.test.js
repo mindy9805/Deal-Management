@@ -263,3 +263,13 @@ test('需求單已確認但 calc_ready 說不行：試算、加刪手動項目�
     assert.equal(writes.length, 2)
   }
 })
+
+test('設定檔參數缺一列：記下失敗、設定檔名、分頁與代碼，不存報價（CALC-09）', async () => {
+  const { state, writes, send } = fixture()
+  state.config = { ...state.config, config_name: '示範設定', content: { ...state.config.content, params: state.config.content.params.filter((p) => p.code !== 'min_margin') } }
+  assert.equal((await send('run')).body.status, 'failed')
+  const [{ p_calc: calc, p_quote: quote }] = writes
+  assert.equal(quote, null)
+  assert.deepEqual([calc.status, calc.error.config_name, calc.error.sheet, calc.error.code, 'row' in calc.error], ['failed', state.config.config_name, '試算參數', 'min_margin', true])
+  assert.equal('cost' in calc, false)
+})
