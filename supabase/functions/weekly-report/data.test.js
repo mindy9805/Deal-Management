@@ -59,7 +59,7 @@ test('讀齊週報規則要的每張表，欄位照 rules.js 開頭的輸入說�
   for (const key of ['people', 'cases', 'quotes', 'approvals', 'audit_logs', 'mail_logs', 'materials', 'calc_results', 'industry_configs']) {
     assert.equal(data[key].length, 1, key)
   }
-  // 追問分類還沒接上 Mindy 4-b：照實給 null，週報顯示「追問分類尚未接上」（設計 R-6）
+  // 沒給基準日（W01 的報價提醒）就不讀追問
   assert.equal(data.followup_todos, null)
   assert.equal(data.holidays_last_date, '2026-12-31')
   // 提醒設定轉成規則要的 content.reminders（只讀這一段，不整份讀進來）
@@ -82,6 +82,40 @@ test('讀齊週報規則要的每張表，欄位照 rules.js 開頭的輸入說�
   const audit = calls.find((c) => c.table === 'audit_logs').url.searchParams
   assert.equal(audit.get('entity'), 'eq.cases')
   assert.equal(audit.get('action'), 'in.(status,manual)')
+})
+
+test('給了基準日才讀追問分類：每個查詢只限這一家，用同一把金鑰（FUP-04、PERM-02、設計 R-6）', async () => {
+  const tables = {
+    cases: [{ id: 'c1', client_code: 'T1', case_no: 'C-1', owner_person_id: 'p1', contact_email: 'a@example.test', status: '進行中', industry_config_id: 'i1' }],
+    followups: [{ id: 'f1', case_id: 'c1', seq: 1, sent_on: '2026-10-08', due_date: null, replied_on: null }],
+    industry_configs: [{ id: 'i1', client_code: 'T1', config_name: '範例設定', status: 'active', reminders: [{ code: 'followup_workdays', value: '3' }] }],
+    clients: [{ config_file: '範例設定.xlsx' }],
+    holidays: Array.from({ length: 10 }, (_, i) => ({ date: `2026-10-${String(i + 8).padStart(2, '0')}`, is_holiday: [1, 2, 3, 9, 10].includes(i) ? 2 : 0 })),
+    system_settings: [{ base_date: '2026-10-14' }],
+  }
+  const { db, calls } = fake(tables)
+  const data = await db.loadData({ cron: true }, 'T1', '2026-10-14')
+  assert.deepEqual(data.followup_todos, [{ case_id: 'c1', category: '今天到期', date: '2026-10-14', note: null }])
+  for (const table of ['followups', 'requirement_versions', 'client_holidays', 'clients']) {
+    assert.ok(calls.some((c) => c.table === table), `要讀 ${table}`)
+  }
+  for (const c of calls) {
+    if (SHARED.has(c.table)) continue
+    // clients 這張表的公司欄位叫 code
+    assert.equal(c.url.searchParams.get(c.table === 'clients' ? 'code' : 'client_code'), 'eq.T1', `${c.table} 的查詢沒有帶公司條件：${c.url}`)
+    assert.equal(c.headers.apikey, SERVICE_KEY)
+  }
+
+  const signedIn = fake(tables)
+  await signedIn.db.loadData({ token: 'user-token' }, 'T1', '2026-10-14')
+  for (const c of signedIn.calls) {
+    assert.equal(c.headers.Authorization, 'Bearer user-token', `${c.table} 要用登入者的權杖讀`)
+    assert.ok(!JSON.stringify(c.headers).includes(SERVICE_KEY))
+  }
+
+  const quoteOnly = fake(tables)
+  assert.equal((await quoteOnly.db.loadData({ token: 'user-token' }, 'T1')).followup_todos, null)
+  assert.ok(!quoteOnly.calls.some((c) => c.table === 'followups'))
 })
 
 test('超過一頁（1000 筆）的資料會接著讀，不會漏（NFR-01）', async () => {

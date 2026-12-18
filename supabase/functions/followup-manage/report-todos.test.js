@@ -97,7 +97,9 @@ test('PERM-02：讀資料的每個查詢都只限這一家，超過一頁接著�
   const list = async (table, params) => {
     calls.push({ table, params })
     const offset = Number(params.offset ?? 0)
+    const names = params.select.split(',').map((column) => column.split(':')[0])
     return tables[table].slice(offset, offset + Number(params.limit ?? 1000))
+      .map((row) => Object.fromEntries(names.map((name) => [name, row[name]])))
   }
   const rows = await readFollowupTodos(list, 'T1', BASE)
   assert.deepEqual(byId(rows), EXPECTED)

@@ -7,6 +7,7 @@
 //                   測試會檢查每個網址都有這個條件（設計 INV-1、AC-9）。
 // 兩種讀法都帶公司條件（權杖讀也是雙重保險）。只有 holidays（三家共用）與 system_settings（單列）沒有 client_code。
 // 寫入（存週報、記下寄信紀錄）只有管理金鑰，登入者沒有寫入權限（weekly_reports 只有 select 的列級權限）。
+import { readFollowupTodos } from '../followup-manage/report-todos.js'
 import { lastReportMail, mailFailureLogs } from './mail-reads.js'
 
 const PAGE = 1000 // PostgREST 一次最多回 1000 列，超過要接著讀（NFR-01：不能少讀）
@@ -95,7 +96,8 @@ export function createReportData({ url, anonKey, serviceKey, fetcher = fetch }) 
     },
 
     // 週報規則要的資料（欄位照 rules.js 開頭的輸入說明）；不先依日期篩（Q-120-6、A-130）
-    async loadData(src, code) {
+    // baseDate：追問的逾期、今天到期照這一天算；只要報價的呼叫（W01 的 quote_todos）不給，就不讀追問
+    async loadData(src, code, baseDate) {
       checkCode(code)
       const mine = { client_code: 'eq.' + code }
       const [people, cases, quotes, approvals, audit, mail, materials, calc, configs, holiday] = await Promise.all([
@@ -121,7 +123,9 @@ export function createReportData({ url, anonKey, serviceKey, fetcher = fetch }) 
         people, cases, quotes, approvals,
         audit_logs: audit, mail_logs: mail, materials, calc_results: calc,
         industry_configs: configs.map(({ reminders, ...rest }) => ({ ...rest, content: { reminders: Array.isArray(reminders) ? reminders : [] } })),
-        followup_todos: null, // Mindy 4-b 的追問分類還沒接上（設計 R-6、T-5）
+        // 追問分類和 W01 今日待辦共用同一套判斷（FUP-03～FUP-07、設計 R-6）
+        followup_todos: baseDate === undefined ? null
+          : await readFollowupTodos((table, params) => call(table, { src, params }), code, baseDate),
         holidays_last_date: holiday?.date ?? null,
       }
     },

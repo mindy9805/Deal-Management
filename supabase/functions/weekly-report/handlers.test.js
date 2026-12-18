@@ -49,7 +49,7 @@ function fixture({ role = 'manager', code = 'T1', clients = ['T1'], weekday = 3,
     listClients: async () => clients,
     readBaseDate: async () => base,
     readClock: async (src, c) => ({ base_date: base, report_weekday: typeof weekday === 'object' ? weekday[c] : weekday }),
-    loadData: async (src, c) => { store.reads.push({ src, code: c }); return dataFor(c) },
+    loadData: async (src, c, baseDate) => { store.reads.push({ src, code: c, baseDate }); return dataFor(c) },
     listReports: async (src, c) => [...store.reports.values()].filter((r) => r.client_code === c).sort((a, b) => (a.base_date < b.base_date ? 1 : -1)),
     readReport: async (src, c, key) => [...store.reports.values()].find((r) => r.client_code === c && (key.id ? r.id === key.id : r.base_date === key.base_date)) ?? null,
     lastMail: async (src, c, id) => store.logs.filter((l) => l.ref_id === id).at(-1) ?? null,
@@ -266,6 +266,21 @@ test('重寄不存在或別家的週報：找不到，不寄（PERM-02）', asyn
   assert.equal((await f.call({ action: 'resend', report_id: W1 })).status, 404)
   assert.equal((await f.call({ action: 'resend' })).status, 400)
   assert.equal(f.store.mails.length, 0)
+})
+
+test('追問分類照週報的基準日讀：產出、排程用當天，重寄用那份週報自己的，W01 報價提醒不讀（CORE-05、設計 R-6）', async () => {
+  const older = { id: W1, client_code: 'T1', base_date: '2026-10-07', range_start: '2026-10-01', range_end: '2026-10-07', content: {}, mail_log_id: null }
+  const f = fixture({ saved: [older] })
+  await f.call({ action: 'generate' })
+  await f.call({ action: 'resend', report_id: W1 })
+  await f.cron()
+  await f.call({ action: 'quote_todos' })
+  assert.deepEqual(f.store.reads.map((r) => r.baseDate), [BASE, '2026-10-07', BASE, undefined])
+
+  // 不是產出日的每日檢查只看報價，追問讀取出錯不會連累它
+  const offDay = fixture({ weekday: 5 })
+  await offDay.cron()
+  assert.deepEqual(offDay.store.reads.map((r) => r.baseDate), [undefined])
 })
 
 // ---- quote_todos（R-9、AC-11） ----
