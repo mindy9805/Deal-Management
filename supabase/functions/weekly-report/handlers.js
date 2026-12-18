@@ -129,7 +129,7 @@ async function view({ db, src, code, role }, args) {
 // ---- generate、resend ----
 async function generate({ db, mail, creds, src, code }) {
   const base = await db.readBaseDate(src)
-  const [data, existing] = await Promise.all([db.loadData(src, code), db.readReport(src, code, { base_date: base })])
+  const [data, existing] = await Promise.all([db.loadData(src, code, base), db.readReport(src, code, { base_date: base })])
   return response(200, publishBody(await publish({ db, mail, creds, code, base, data, mode: 'button', existing })))
 }
 
@@ -138,7 +138,7 @@ async function resend({ db, mail, creds, src, code }, args) {
   const existing = await db.readReport(src, code, { id: args.report_id })
   if (!existing) return problem(404, '找不到這份週報')
   // CORE-05：用這份週報自己的基準日重算
-  const data = await db.loadData(src, code)
+  const data = await db.loadData(src, code, existing.base_date)
   return response(200, publishBody(await publish({ db, mail, creds, code, base: existing.base_date, data, mode: 'resend', existing })))
 }
 
@@ -164,11 +164,12 @@ async function daily({ db, ctx, creds, log, logError }) {
   for (const code of await db.listClients()) {
     try {
       const { base_date: base, report_weekday: weekday } = await db.readClock(CRON_SRC, code)
-      const data = await db.loadData(CRON_SRC, code)
+      const isDay = isoWeekday(base) === weekday
+      // 只有產出日要追問分類；其他天的每日檢查只看報價
+      const data = await db.loadData(CRON_SRC, code, isDay ? base : undefined)
       const rows = guard(() => classify(data, base))
       const count = (category) => rows.filter((r) => r.category === category).length
       const counts = { expiring: count('快到期'), expired: count('已過期報價'), violation: count('違規') }
-      const isDay = isoWeekday(base) === weekday
       // 每天檢查的結果只寫執行紀錄，不存表（Q-121-1）
       log(`weekly-report daily｜基準日 ${base}｜公司 ${code}｜快到期 ${counts.expiring}、已過期 ${counts.expired}、違規 ${counts.violation}｜${isDay ? '今天是週報產出日' : '今天不是週報產出日，不產出週報'}`)
       const result = { client_code: code, base_date: base, counts, generated: false, sent: false }

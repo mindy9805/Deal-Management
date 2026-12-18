@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { readXlsx, toBook } from '../../../tests/helpers/read-xlsx.js'
 import { parseLegacyBook } from '../../../scripts/legacy-import/legacy-book.js'
 import { parseConfigBook } from '../config-import/config-book.js'
+import { followupTodos } from '../followup-manage/classify.js'
 import { buildReport, classify, reportText } from './rules.js'
 
 const dir = fileURLToPath(new URL('../../../_private/設定檔/', import.meta.url))
@@ -25,6 +26,15 @@ const skip = process.env.CI === 'true'
 
 const BASE = '2026-10-14' // 教學情境的基準日（CORE-05）
 const ROLE = { 業務: 'sales', 業務主管: 'manager', 總經理: 'gm' }
+
+// 追蹤表解析出來的案件（含追問寄出日、回覆日）
+function trackerCases() {
+  const book = toBook(readXlsx(join(dir, ROSTER)))
+  const clients = book['客戶'].filter((r) => r.row > 2 && r.values[0]).map((r) => ({ code: r.values[0], name: r.values[1] }))
+  const roster = book['人員'].filter((r) => r.row > 2 && r.values[0])
+    .map((r) => ({ client_code: r.values[0], name: r.values[1], system_role: ROLE[r.values[2]] }))
+  return parseLegacyBook(toBook(readXlsx(join(dir, TRACKER))), { fileName: TRACKER, clients, people: roster }).cases
+}
 
 // 追蹤表 → 週報規則的資料（等同 e-2 匯入後再由 data.js 讀出來；id 用案件編號、人名組成）
 function loadData() {
@@ -175,4 +185,32 @@ test('AC-12 還沒補有效期限（e-2f 前）：提案中的報價都列「報
   assert.equal(rows.filter((x) => x.label === '違規').length, 1)
 })
 
-test('AC-04 追問部分：逾期、今天到期、已回覆待更新（等 Mindy 4-b 的追問分類，設計 R-6、T-5）', { skip, todo: '等 Mindy 4-b' }, () => {})
+test('AC-04 追問部分：逾期 10/12、10/13、10/13；今天到期 1 件；已回覆待更新 1 件（FUP-04、FUP-07、設計 R-6）', { skip }, () => {
+  const { clients, data } = withValidUntil()
+  const parsed = trackerCases()
+  // FUP-05 驗證案例列的四個放假日，加週末
+  const official = new Map()
+  for (let day = '2026-08-01'; day < '2027-12-31'; day = addDays(day, 1)) {
+    const off = [0, 6].includes(new Date(day).getUTCDay()) || ['2026-09-25', '2026-09-28', '2026-10-09', '2026-10-26'].includes(day)
+    official.set(day, off ? 2 : 0)
+  }
+  const reports = clients.map(({ code }) => {
+    const mine = parsed.filter((c) => c.client_code === code)
+    const config = data.industry_configs.find((c) => c.client_code === code)
+    const followup_todos = followupTodos({
+      cases: data.cases.filter((c) => c.client_code === code),
+      followups: mine.filter((c) => c.followup).map((c) => ({ ...c.followup, case_id: c.case_no, seq: 1, is_imported: true })),
+      requirements: [],
+      configs: [{ id: config.id, config_name: code, status: 'active', reminders: config.content.reminders }],
+      activeName: code, official, custom: new Set(),
+    }, BASE)
+    return buildReport({ ...data, client_code: code, followup_todos }, BASE)
+  })
+  const rows = reports.flatMap((r) => r.todos.flatMap((g) => g.rows))
+  const pick = (label) => rows.filter((x) => x.label === label).map((x) => x.date).sort()
+  assert.deepEqual(pick('追問逾期'), ['2026-10-12', '2026-10-13', '2026-10-13'])
+  assert.deepEqual(pick('今天到期'), ['2026-10-14'])
+  assert.deepEqual(pick('已回覆待更新'), ['2026-10-07'])
+  assert.equal(reports.reduce((n, r) => n + r.overdue_followups.count, 0), 3)
+  assert.ok(reports.every((r) => r.overdue_followups.connected))
+})

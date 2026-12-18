@@ -60,9 +60,14 @@ select net.http_post(
 - `data.js`：讀資料。登入者用權杖讀，排程用管理金鑰讀，**每個查詢都帶 `client_code=eq.<這一家>`**（`data.test.js` 檢查）。
 - `handlers.js`：六個動作；寄信只經過 `_shared/mail/index.js` 的 `sendMail()`（NFR-04）。
 
-## 追問那一半還沒接上
+## 追問類
 
-週報的追問類（逾期、今天到期、已回覆待更新、電話補件）要等 Mindy 步驟 4-b 的追問分類。接上之前，`data.js` 的 `followup_todos` 是 `null`，週報 ⑤ 顯示「追問分類尚未接上」（設計 R-6）。
+週報的追問類（逾期、今天到期、已回覆待更新、電話補件）由 `followup-manage/report-todos.js` 提供，和 W01 今日待辦共用 `followup-manage/classify.js`，兩邊不會各算各的（設計 R-6）。
+
+- 產出、排程照當天的基準日算；重寄照那份週報自己的基準日。
+- `quote_todos` 只要報價，不讀追問；排程在非產出日的每日檢查也不讀。
+- 到期日算不出來（假日表沒涵蓋）的案件目前不列，留給步驟 8（FUP-09）。
+- 已經存好的週報內容不會自動變，要按「產出週報」或「重寄」才會帶入追問。
 
 ## 測試
 
