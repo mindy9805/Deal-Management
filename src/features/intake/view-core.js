@@ -120,6 +120,7 @@ export function fetchSummary(r) {
     r.waiting && `${r.waiting} 封已收下，需求單還沒更新，再按一次「收取回信」`,
     r.stop === 'busy' && 'AI 太忙或今天的額度用完了，晚點再按一次',
     r.stop === 'config' && 'AI 還沒設定好，回信先不收',
+    r.stop === 'time' && '信太多，這次沒看完，再按一次「收取回信」',
     r.remaining && `還有 ${r.remaining} 封，再按一次「收取回信」`,
   ].filter(Boolean)
   if (!parts.length) return { kind: 'info', text: '沒有新的回信' }

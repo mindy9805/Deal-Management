@@ -35,7 +35,9 @@ export function createReplyData({ url, anonKey, serviceKey, fetcher = fetch }) {
     saveReply: (body) => rest('rpc/save_reply', { method: 'POST', body }),
     pendingBuilds: (code) => rest('inbound_mails', { query: { ...mine(code), status: 'eq.saved', material_id: 'not.is.null', select: 'id,case_id', order: 'received_at.asc' } }),
     markBuilt: (code, ids) => rest(`inbound_mails?client_code=eq.${enc(code)}&id=in.(${ids.map(enc).join(',')})`, { method: 'PATCH', body: { status: 'applied', reason: null }, prefer: 'return=minimal' }),
-    noteFailure: (code, ids, reason) => rest(`inbound_mails?client_code=eq.${enc(code)}&id=in.(${ids.map(enc).join(',')})`, { method: 'PATCH', body: { reason }, prefer: 'return=minimal' }),
+    // 只改還沒整理的：同時間別的執行可能已經整理好了
+    noteFailure: (code, ids, reason) => rest(`inbound_mails?client_code=eq.${enc(code)}&status=eq.saved&id=in.(${ids.map(enc).join(',')})`, { method: 'PATCH', body: { reason }, prefer: 'return=minimal' }),
+    markClosed: (code, ids) => rest(`inbound_mails?client_code=eq.${enc(code)}&status=eq.saved&id=in.(${ids.map(enc).join(',')})`, { method: 'PATCH', body: { status: 'ignored', reason: '案件已結案' }, prefer: 'return=minimal' }),
     touch: (code, at) => rest(`clients?code=eq.${enc(code)}`, { method: 'PATCH', body: { reply_fetched_at: at }, prefer: 'return=minimal' }),
   }
 }

@@ -45,7 +45,7 @@ export function createRequirementData({ url, anonKey, serviceKey, fetcher = fetc
     whoami: (token) => rest('rpc/whoami', { token, body: {} }),
     readCase: (token, caseNo, clientCode) => one('cases', token, { select: 'id,client_code,case_no,owner_person_id,industry_config_id,status', client_code: 'eq.' + clientCode, case_no: 'eq.' + caseNo }),
     // 已歸戶（done）的素材；內文是步驟 2 解碼後的 content
-    readMaterials: (token, caseRow) => rest('materials', { token, params: { select: 'id,kind,file_name,material_date,sha256,content,suspicious', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, status: 'eq.done', order: 'id.asc' } }),
+    readMaterials: (token, caseRow) => rest('materials', { token, params: { select: 'id,kind,file_name,material_date,sha256,content,suspicious,inbound_mails(status)', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, status: 'eq.done', order: 'id.asc' } }),
     readConfig,
     // CALC-09（8-h R-2）：上一次試算與同名的生效版，判斷修好設定檔後要不要改用新版
     readLatestCalc: (token, caseRow) => one('calc_results', token, { select: 'status,error,industry_config_id', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, order: 'created_at.desc,id.desc' }),

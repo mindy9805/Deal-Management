@@ -46,3 +46,12 @@ test('回信日期：實際收信日，不早於寄出日、不晚於基準日�
   assert.equal(replyDate('2026-12-21', '2026-10-14', '2026-10-13'), '2026-10-13') // 基準日被改早：交給資料庫擋
   assert.deepEqual(taipei(Date.parse('2026-12-20T17:30:00Z')), { date: '2026-12-21', time: '01:30' })
 })
+
+test('主旨同時帶兩個案件編號：不猜是哪一案（INT-10）', () => {
+  const cases = [{ id: 'a', case_no: 'T1-2610-001' }, { id: 'b', case_no: 'T1-2610-002' }]
+  assert.equal(findCase({ threadId: 'x', subject: 'T1-2610-001 T1-2610-002 想再跟您確認幾件事' }, { threads: new Map(), otherThreads: new Set(), cases }), null)
+})
+
+test('結案案件的自動回覆不寫備註（STG-02）', () => {
+  assert.equal(classify({ caseRow: { status: '已成交', contact_email: 'a@b.example' }, sender: 'a@b.example', body: 'x', noise: 'auto_reply', testMailbox: null }).status, 'ignored')
+})

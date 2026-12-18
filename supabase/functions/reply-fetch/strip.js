@@ -42,3 +42,10 @@ export function stripQuoted(text) {
   }
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
+
+// 有些信箱引用舊信時沒有加「>」：和我們寄出的追問信一字不差的行也拿掉（CORE-03）。太短的行不比，避免誤刪客戶的簡短回答
+export function dropEcho(text, letter) {
+  const squash = (v) => String(v ?? '').replace(/\s+/g, '')
+  const sent = squash(letter)
+  return text.split('\n').filter((line) => squash(line).length < 12 || !sent.includes(squash(line))).join('\n').trim()
+}

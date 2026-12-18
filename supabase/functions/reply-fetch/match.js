@@ -3,6 +3,7 @@
 // 追問信主旨的固定字句（followup-manage/rules.js）
 export const FOLLOWUP_PHRASES = ['想再跟您確認幾件事', '再請協助確認待補資料']
 const CLOSED = ['已成交', '未成交結案']
+export const isClosed = (caseRow) => CLOSED.includes(caseRow.status)
 
 // 完整的案件編號：前後不能還接著英數或連字號
 export function hasCaseNo(subject, caseNo) {
@@ -19,16 +20,17 @@ export function findCase(mail, { threads, otherThreads, cases }) {
   if (byThread) return cases.find((c) => c.id === byThread) ?? null
   if (otherThreads.has(mail.threadId)) return null
   if (!FOLLOWUP_PHRASES.some((p) => String(mail.subject ?? '').includes(p))) return null
-  return cases.find((c) => hasCaseNo(mail.subject, c.case_no)) ?? null
+  const named = cases.filter((c) => hasCaseNo(mail.subject, c.case_no))
+  return named.length === 1 ? named[0] : null // 主旨帶兩個案件編號就不猜
 }
 
 // 這封要怎麼處理。noise 是 parseEmail 的 'auto_reply'／'newsletter'
 export function classify({ caseRow, sender, body, noise, testMailbox }) {
   const from = String(sender ?? '').toLowerCase()
   if (/^(mailer-daemon|postmaster)@/.test(from)) return { status: 'ignored', reason: '退信通知' }
+  if (isClosed(caseRow)) return { status: 'ignored', reason: '案件已結案' } // STG-02：結案後連備註都不寫
   if (noise === 'auto_reply') return { status: 'auto_reply', reason: '自動回覆，不算客戶已回覆' }
   if (noise === 'newsletter') return { status: 'ignored', reason: '電子報' }
-  if (CLOSED.includes(caseRow.status)) return { status: 'ignored', reason: '案件已結案' }
   const allowed = [caseRow.contact_email, testMailbox].filter(Boolean).map((e) => e.toLowerCase())
   if (!from || !allowed.includes(from)) return { status: 'needs_confirm', reason: '寄件人不是案件窗口信箱，請到寄信帳號看信確認' }
   if (!body) return { status: 'needs_confirm', reason: '去掉引用的舊內容後沒有新的文字，請到寄信帳號看信' }
@@ -39,6 +41,13 @@ export function classify({ caseRow, sender, body, noise, testMailbox }) {
 export function replyDate(received, sentOn, baseDate) {
   const later = sentOn && received < sentOn ? sentOn : received
   return later > baseDate ? baseDate : later
+}
+
+// SEC-03：Gmail 判定寄件網域是冒用的。只認最上面那一行 Gmail 自己加的驗證結果（寄件者偽造的會排在下面）
+export function spoofed(bytes) {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 32_000)).split(/\r?\n\r?\n/)[0]
+  const first = head.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/).find((line) => /^Authentication-Results:\s*mx\.google\.com/i.test(line))
+  return /\bdmarc=fail\b/i.test(first ?? '')
 }
 
 export function taipei(ms) {

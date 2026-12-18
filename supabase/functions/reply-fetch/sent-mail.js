@@ -7,7 +7,7 @@ export function createSentMail({ url, serviceKey, fetcher = fetch }) {
   return async function sentMail() {
     const all = []
     for (let offset = 0; ; offset += PAGE) {
-      const query = new URLSearchParams({ select: 'client_code,case_id,kind,gmail_message_id,gmail_thread_id', status: 'eq.sent', order: 'id.asc', limit: String(PAGE), offset: String(offset) })
+      const query = new URLSearchParams({ select: 'client_code,case_id,ref_id,kind,gmail_message_id,gmail_thread_id', status: 'eq.sent', order: 'id.asc', limit: String(PAGE), offset: String(offset) })
       const res = await fetcher(`${url}/rest/v1/mail_logs?${query}`, { headers })
       if (!res.ok) throw new Error(`資料庫 ${res.status} 讀寄信紀錄`)
       const rows = await res.json()

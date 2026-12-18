@@ -5,8 +5,8 @@ import { createAi } from '../_shared/ai/index.js'
 import { MAX_TRIES } from '../material-import/intake.js'
 import { parseEmail } from '../material-import/email.js'
 import { aiFindings, keywordFindings, SCREEN_SCHEMA, SCREEN_TASK, SCREEN_VERSION, screenQuestion, screenResult } from '../material-import/screen.js'
-import { classify, findCase, replyDate, taipei } from './match.js'
-import { stripQuoted } from './strip.js'
+import { classify, findCase, isClosed, replyDate, spoofed, taipei } from './match.js'
+import { dropEcho, stripQuoted } from './strip.js'
 
 export const MAX_NEW = 3 // 一家一次最多處理幾封，超過的下次再收（TECH-03）
 export const START_LIMIT_MS = 50_000 // 超過就不再開始下一封或下一案：最慢一次整理 90 秒，後端上限 150 秒（TECH-03）
@@ -52,7 +52,8 @@ async function takeMail({ deps, client, settings, index, followups, ref, known }
   if (content?.text?.startsWith(OURS)) return null
 
   const at = taipei(mail.receivedAt)
-  const sender = content?.from?.email ?? content?.forwarded_by?.email ?? null
+  // 寄件人看信封外層的人：解析器會把轉寄區塊裡的寄件人換上來，那不是寄這封信的人（SEC-03）
+  const sender = content?.forwarded_by?.email ?? content?.from?.email ?? null
   const info = {
     gmail_message_id: ref.id, gmail_thread_id: mail.threadId, from_address: sender, subject: content?.subject ?? null,
     received_at: new Date(mail.receivedAt).toISOString(),
@@ -69,7 +70,9 @@ async function takeMail({ deps, client, settings, index, followups, ref, known }
   if (!parsed.ok) return grouped(await save('failed', `信件讀不進來：${parsed.error.message}`))
   if (mail.bytes.length > MAX_BYTES) return grouped(await save('failed', '信超過 1 MB，請到寄信帳號看信'))
 
-  const body = parsed.noise === 'newsletter' ? '' : stripQuoted(content.text)
+  const sent = followups.filter((f) => f.case_id === caseRow.id).sort((a, b) => b.seq - a.seq)
+  const letters = sent.map((f) => f.body?.text ?? '').join('\n')
+  const body = parsed.noise === 'newsletter' ? '' : dropEcho(stripQuoted(content.text), letters)
   const verdict = classify({ caseRow, sender, body, noise: parsed.noise, testMailbox: settings.test_mailbox })
   if (verdict.status === 'auto_reply') {
     const [, month, day] = at.date.split('-').map(Number)
@@ -77,12 +80,15 @@ async function takeMail({ deps, client, settings, index, followups, ref, known }
     return grouped(await save(verdict.status, verdict.reason, { note }))
   }
   if (verdict.status !== 'saved') return grouped(await save(verdict.status, verdict.reason))
+  if (content.forwarded_by) return grouped(await save('needs_confirm', '信裡轉寄了另一封信，請到寄信帳號看信'))
+  if (spoofed(mail.bytes)) return grouped(await save('needs_confirm', '寄件人網域驗證沒通過，可能是冒用，請到寄信帳號看信'))
 
-  // 這個案件最新一封寄出的追問信：提示詞與回覆日期用（R-8、R-9）
-  const followup = followups.filter((f) => f.case_id === caseRow.id).sort((a, b) => b.seq - a.seq)[0] ?? null
+  // 回的是哪一輪就用哪一封追問信；不在郵件串裡就用最新一封（R-8、R-9）
+  const followup = sent.find((f) => f.id === index.rounds.get(mail.threadId)) ?? sent[0]
+  if (!followup) return 'busy' // 寄出紀錄還沒收尾：這次不收，下次再試（FUP-07）
   const clean = {
-    text: body, from: content.from ?? content.forwarded_by, subject: content.subject, sent_at: `${at.date} ${at.time}`,
-    reply: { seq: followup?.seq ?? null, subject: followup?.subject ?? content.subject, body: followup?.body?.text ?? '' },
+    text: body, from: content.from, subject: content.subject, sent_at: `${at.date} ${at.time}`,
+    reply: { seq: followup.seq, subject: followup.subject ?? content.subject, body: followup.body?.text ?? '' },
   }
   const tries = known?.attempts ?? 0
   const ai = createAi({ cache: deps.db.aiCache(client.code), provider: deps.provider })
@@ -91,7 +97,7 @@ async function takeMail({ deps, client, settings, index, followups, ref, known }
 
   const material = {
     file_name: `客戶回信 ${at.date} ${at.time} ${sender}「${String(content.subject ?? '').slice(0, 60)}」`,
-    material_date: replyDate(at.date, followup?.sent_on, settings.base_date), material_time: at.time,
+    material_date: replyDate(at.date, followup.sent_on, settings.base_date), material_time: at.time,
     sha256: await sha256(mail.bytes), content: clean, identity: { email: sender },
     screened_at: new Date(deps.now()).toISOString(), ...checked,
   }
@@ -103,21 +109,33 @@ async function fetchCompany(deps, client, settings, run) {
   const counts = emptyCounts()
   let stop = null
   const sent = await deps.db.sentMail()
-  const mine = sent.filter((m) => m.client_code === client.code && FOLLOWUP_KINDS.includes(m.kind) && m.case_id && m.gmail_thread_id)
+  const mine = sent.filter((m) => m.client_code === client.code && FOLLOWUP_KINDS.includes(m.kind) && m.case_id)
+  const threaded = mine.filter((m) => m.gmail_thread_id)
   const ownIds = new Set(sent.map((m) => m.gmail_message_id).filter(Boolean))
-  const threads = new Map(mine.map((m) => [m.gmail_thread_id, m.case_id]))
+  const threads = new Map(threaded.map((m) => [m.gmail_thread_id, m.case_id]))
+  const rounds = new Map(threaded.map((m) => [m.gmail_thread_id, m.ref_id]))
   const otherThreads = new Set(sent.filter((m) => m.gmail_thread_id && !threads.has(m.gmail_thread_id)).map((m) => m.gmail_thread_id))
   const caseIds = [...new Set(mine.map((m) => m.case_id))]
 
   if (caseIds.length) {
     const [cases, followups] = await Promise.all([deps.db.cases(client.code, caseIds), deps.db.followups(client.code, caseIds)])
-    const index = { threads, otherThreads, cases }
+    const index = { threads, rounds, otherThreads, cases }
 
-    // 候選信：郵件串裡的，加上主旨帶案件編號的（INT-10）
+    // 候選信：郵件串裡的，加上主旨帶案件編號的（INT-10）。查信本身也算在時限裡（TECH-03）
     const found = new Map()
-    for (const thread of threads.keys()) for (const m of await deps.inbox.thread(thread)) found.set(m.id, m)
-    for (const c of cases) for (const m of await deps.inbox.search(`subject:"${c.case_no}"`)) if (!found.has(m.id)) found.set(m.id, m)
-    const ids = [...found.keys()].filter((id) => !ownIds.has(id))
+    const lookups = [
+      ...[...threads.keys()].map((thread) => () => deps.inbox.thread(thread)),
+      ...cases.map((c) => () => deps.inbox.search(`subject:"${c.case_no}"`)),
+    ]
+    for (const lookup of lookups) {
+      if (deps.now() > run.startBy) {
+        stop = 'time'
+        break
+      }
+      for (const m of await lookup()) if (!found.has(m.id)) found.set(m.id, m)
+    }
+    // 別種信、別家公司的郵件串連原始信都不讀（PERM-02）
+    const ids = [...found.values()].filter((m) => !ownIds.has(m.id) && !otherThreads.has(m.threadId)).map((m) => m.id)
     const known = new Map((ids.length ? await deps.db.known(ids) : []).map((r) => [r.gmail_message_id, r]))
     // 收過的不再處理（NFR-01）；新信排在重試中的前面，重試的不會擋住新的
     const queue = ids.filter((id) => !known.has(id) || known.get(id).status === 'retry').map((id) => found.get(id))
@@ -133,17 +151,26 @@ async function fetchCompany(deps, client, settings, run) {
       try {
         result = await takeMail({ deps, client, settings, index, followups, ref, known: known.get(ref.id) })
       } catch (e) {
+        if (e?.code === 'gmail_read') {
+          deps.log?.(`reply-fetch｜公司 ${client.code}｜有一封讀不到，下次再試`)
+          counts.remaining++
+          continue // 一封讀不到不拖累其他封
+        }
         if (!(e instanceof Stop)) throw e
         stop = e.message
         counts.remaining += queue.length - i
         break
       }
       if (result === null) continue
+      if (result === 'busy') {
+        counts.remaining++
+        continue // 沒有記下任何東西，不佔這次的名額
+      }
       handled++
       if (result === 'needs_confirm') counts.needs_confirm++
       else if (result === 'skipped') counts.skipped++
       else if (result === 'failed') counts.failed++
-      else if (result === 'busy' || result === 'retry') counts.remaining++
+      else if (result === 'retry') counts.remaining++
     }
   }
 
@@ -154,6 +181,11 @@ async function fetchCompany(deps, client, settings, run) {
   const rows = byCase.size ? await deps.db.cases(client.code, [...byCase.keys()]) : []
   for (const caseRow of rows) {
     const mails = byCase.get(caseRow.id)
+    if (isClosed(caseRow)) { // STG-02：收下之後才結案的，不再整理
+      await deps.db.markClosed(client.code, mails)
+      counts.skipped += mails.length
+      continue
+    }
     if (deps.now() > run.startBy) {
       counts.waiting += mails.length
       continue
@@ -168,8 +200,9 @@ async function fetchCompany(deps, client, settings, run) {
     }
   }
 
-  const fetchedAt = new Date(deps.now()).toISOString()
-  await deps.db.touch(client.code, fetchedAt)
+  // 信還沒看完就不算收過，排程下一輪接著收
+  const fetchedAt = stop === 'time' ? null : new Date(deps.now()).toISOString()
+  if (fetchedAt) await deps.db.touch(client.code, fetchedAt)
   deps.log?.(`reply-fetch｜公司 ${client.code}｜回填 ${counts.applied}、待看 ${counts.needs_confirm}、略過 ${counts.skipped}、失敗 ${counts.failed}、剩 ${counts.remaining}${stop ? `｜停止原因 ${stop}` : ''}`)
   return { ...counts, fetched_at: fetchedAt, ...(stop ? { stop } : {}) }
 }
@@ -214,7 +247,9 @@ export async function handleScheduled(deps, secret, expected) {
     const interval = settings.reply_fetch_interval_minutes * 60_000
     const run = { startBy: deps.now() + START_LIMIT_MS }
     const results = []
-    for (const client of await deps.db.listClients()) {
+    // 最久沒收的公司先收，時間不夠時不會一直輪不到同一家
+    const oldest = (c) => (c.reply_fetched_at ? Date.parse(c.reply_fetched_at) : 0)
+    for (const client of [...(await deps.db.listClients())].sort((a, b) => oldest(a) - oldest(b) || (a.code < b.code ? -1 : 1))) {
       if (client.reply_fetched_at && deps.now() - Date.parse(client.reply_fetched_at) < interval) {
         results.push({ client_code: client.code, skipped_company: 'interval' })
         continue
@@ -230,6 +265,7 @@ export async function handleScheduled(deps, secret, expected) {
         results.push({ client_code: client.code, error: body.error })
       }
     }
+    results.sort((a, b) => (a.client_code < b.client_code ? -1 : 1)) // 回報固定照公司代碼
     return response(200, { ok: true, results })
   } catch (e) {
     return failure(e, deps.log)

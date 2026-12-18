@@ -436,6 +436,7 @@ test('系統整理：不查登入身分、存版本不帶操作人，讀資料�
   assert.equal(result.status, 200)
   assert.equal(db.state.calls[0].p_actor, null)
   assert.equal(db.state.calls[0].p_changes, null)
+  assert.equal(db.state.calls[0].p_expected_version_no, 0, '整理期間有人改過需求單，這次就不能蓋掉')
   assert.ok(tokens.length >= 4 && tokens.every((t) => t === SYSTEM))
 })
 
@@ -444,4 +445,26 @@ test('系統整理：案件沒有公司代碼就不做（PERM-02）', async () =
   const result = await buildCaseAsSystem({ db, provider: makeProvider() }, { id: 'case-1' })
   assert.equal(result.status, 400)
   assert.equal(db.state.calls.length, 0)
+})
+
+test('系統整理：等 AI 的時候業務存了新版，不蓋掉、回 409 下次再試（REQ-11）', async () => {
+  const db = makeDb()
+  const provider = makeProvider()
+  const ask = provider.ask
+  provider.ask = async (q) => { db.state.versions.push({ id: 'vx', version_no: 1, input_hash: 'x', field_values: {}, status: 'pending' }); return ask(q) }
+  const result = await buildCaseAsSystem({ db, provider }, { ...CASE, case_no: 'RA-2610-001' })
+  assert.equal(result.status, 409)
+  assert.equal(db.state.versions.length, 1)
+})
+
+test('手動存檔時還沒整理進需求單的回信不算進去，之後系統整理才會產生新版（EXT-01、NFR-01）', async () => {
+  const db = makeDb()
+  await call(db, makeProvider(), { action: 'build', case_no: 'RA-2610-001' })
+  const waiting = { ...note('m9', TEXT_A), sha256: 'f'.repeat(64), inbound_mails: [{ status: 'saved' }] }
+  db.state.materials = [...db.state.materials, waiting]
+  await call(db, makeProvider(), { action: 'save', case_no: 'RA-2610-001', version_no: 1, changes: [{ field_code: 'money', value_text: '6萬' }] })
+  assert.equal(db.state.versions.length, 2)
+  const result = await buildCaseAsSystem({ db, provider: makeProvider() }, { ...CASE, case_no: 'RA-2610-001' })
+  assert.equal(result.body.created, true, '回信還沒進需求單，不能被當成沒有變化')
+  assert.equal(result.body.version_no, 3)
 })

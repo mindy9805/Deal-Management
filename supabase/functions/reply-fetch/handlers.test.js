@@ -180,3 +180,92 @@ test('排程：密鑰不對擋下；間隔還沒到的公司跳過（EXT-01、PE
   assert.deepEqual(r.body.results.map((x) => [x.client_code, x.skipped_company ?? null]), [['T1', 'interval'], ['T2', null]])
   assert.deepEqual(s.touched.map((t) => t[0]), ['T2'])
 })
+
+const two = [{ id: 'f1', case_id: 'c1', seq: 1, sent_on: '2026-10-14', subject: '第一封', body: { text: '1. 預算大約多少？' } }, { id: 'f2', case_id: 'c1', seq: 2, sent_on: '2026-10-14', subject: '第二封', body: { text: '1. 場地在哪裡？' } }]
+
+test('信裡轉寄了另一封信：不當成客戶本人回的（SEC-03）', async () => {
+  const body = '請參考\n\n---------- Forwarded message ---------\n寄件者： <window@example.com>\nDate: Mon, Dec 21, 2026 at 10:00 AM\nSubject: T1-2610-001\nTo: a@b.example\n\n預算 999 萬'
+  const { s, deps } = setup({ mails: { m1: eml({ from: 'someone@else.example', body }) } })
+  const r = await fetchAs(deps)
+  assert.deepEqual([r.body.applied, r.body.needs_confirm], [0, 1])
+  assert.equal(s.saved[0].p_material, null)
+  assert.equal(s.saved[0].p_mail.from_address, 'someone@else.example')
+})
+
+test('Gmail 判定寄件網域是冒用的（dmarc=fail）：只記紀錄', async () => {
+  const { s, deps } = setup({ mails: { m1: eml({ extra: ['Authentication-Results: mx.google.com;', ' dmarc=fail header.from=example.com'] }) } })
+  const r = await fetchAs(deps)
+  assert.equal(r.body.needs_confirm, 1)
+  assert.match(s.saved[0].p_mail.reason, /寄件人/)
+})
+
+test('主旨查到、但在別封信的郵件串裡：連原始信都不讀（PERM-02）', async () => {
+  const sent = [SENT, { client_code: 'T2', case_id: 'z', kind: 'quote', gmail_message_id: 'out-9', gmail_thread_id: 't9' }]
+  const { s, deps } = setup({ sent, threads: { t1: ['out-1'], t9: ['out-9', 'x1'] }, search: { 'subject:"T1-2610-001"': ['x1'] }, mails: { x1: eml() } })
+  await fetchAs(deps)
+  assert.deepEqual(s.raws, [])
+})
+
+test('追問信沒有郵件串編號也用主旨查得到（INT-10）', async () => {
+  const { s, deps } = setup({ sent: [{ ...SENT, gmail_thread_id: null }], threads: {}, search: { 'subject:"T1-2610-001"': ['m1'] } })
+  const r = await fetchAs(deps)
+  assert.equal(r.body.applied, 1)
+  assert.equal(s.saved.length, 1)
+})
+
+test('回舊一輪的郵件串：提示詞用那一輪的追問信（FUP-07）', async () => {
+  const { s, deps } = setup({ sent: [{ ...SENT, ref_id: 'f1' }, { ...SENT, gmail_message_id: 'out-2', gmail_thread_id: 't2', ref_id: 'f2' }], threads: { t1: ['out-1', 'm1'], t2: ['out-2'] } })
+  deps.db.followups = async () => two
+  await fetchAs(deps)
+  assert.equal(s.saved[0].p_material.content.reply.seq, 1)
+})
+
+test('追問信寄出紀錄還沒收尾：先不收，下次再試', async () => {
+  const { s, deps } = setup()
+  deps.db.followups = async () => []
+  const r = await fetchAs(deps)
+  assert.deepEqual([r.body.applied, r.body.remaining], [0, 1])
+  assert.deepEqual(s.saved, [])
+})
+
+test('和追問信一字不差的行是引用，不回填（CORE-03）', async () => {
+  const { s, deps } = setup({ mails: { m1: eml({ body: '預算 120 萬\n您先前提到的預算大約是三十萬元左右' }) } })
+  deps.db.followups = async () => [{ ...two[0], body: { text: '請確認：\n您先前提到的預算大約是三十萬元左右' } }]
+  await fetchAs(deps)
+  assert.equal(s.saved[0].p_material.content.text, '預算 120 萬')
+})
+
+test('一封讀不到不拖累其他封（TECH-03）', async () => {
+  const { MailError } = await import('../_shared/mail/gmail.js')
+  const { s, deps } = setup({ threads: { t1: ['gone', 'm1'] } })
+  const raw = deps.inbox.raw
+  deps.inbox.raw = async (id) => { if (id === 'gone') throw new MailError('gmail_read', '讀不到'); return raw(id) }
+  const r = await fetchAs(deps)
+  assert.deepEqual([r.status, r.body.applied, r.body.remaining], [200, 1, 1])
+  assert.equal(s.saved.length, 1)
+})
+
+test('查郵件串就超過時限：停下來、不記成收過（TECH-03）', async () => {
+  let t = 0
+  const { s, deps } = setup({ sent: [SENT, { ...SENT, gmail_message_id: 'out-2', gmail_thread_id: 't2' }], clock: () => (t += 30_000) })
+  const r = await fetchAs(deps)
+  assert.equal(r.status, 200)
+  assert.equal(r.body.stop, 'time')
+  assert.deepEqual(s.touched, [])
+})
+
+test('結案後的案件不再整理需求單（STG-02）', async () => {
+  const { s, deps } = setup({ cases: [{ ...CASE, status: '已成交' }], known: [{ id: 'i1', gmail_message_id: 'old', status: 'saved', material_id: 'x', case_id: 'c1', client_code: 'T1' }], threads: { t1: ['out-1'] } })
+  const closed = []
+  deps.db.markClosed = async (_c, ids) => closed.push(...ids)
+  await fetchAs(deps)
+  assert.deepEqual(s.built, [])
+  assert.deepEqual(closed, ['i1'])
+})
+
+test('排程先收最久沒收的公司', async () => {
+  const clients = [{ code: 'T1', domain: 'a.example', reply_fetched_at: '2026-12-21T02:00:00Z' }, { code: 'T2', domain: 'b.example', reply_fetched_at: '2026-12-21T01:00:00Z' }]
+  const { s, deps } = setup({ clients, clock: () => Date.parse('2026-12-21T06:00:00Z') })
+  await handleScheduled(deps, 'right', 'right')
+  assert.deepEqual(s.touched.map((x) => x[0]), ['T2', 'T1'])
+})

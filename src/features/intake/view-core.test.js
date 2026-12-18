@@ -134,6 +134,7 @@ test('收信結果用白話列出各有幾封（EXT-01）', () => {
   assert.equal(fetchSummary(done({ remaining: 3 })).kind, 'warning')
   assert.match(fetchSummary(done({ stop: 'busy', remaining: 1 })).text, /AI 太忙/)
   assert.match(fetchSummary(done({ stop: 'config', remaining: 1 })).text, /AI 還沒設定好/)
+  assert.match(fetchSummary(done({ stop: 'time' })).text, /沒看完/)
 })
 
 test('回信紀錄：寄信時間用台北時間，結果與原因照收信紀錄（EXT-01、NFR-01）', () => {

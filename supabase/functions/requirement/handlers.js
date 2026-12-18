@@ -102,7 +102,8 @@ async function build({ db, provider, fallback, sleep }, token, { who, caseRow })
     p_case_id: caseRow.id,
     p_requirement: payloadOf(config, req, conflictRows(req.conflicts)),
     p_input_hash: await inputHash({ materials, config, manual }),
-    p_expected_version_no: null,
+    // 系統整理（收回信）等 AI 的時候業務可能存了新版：版本不同就不蓋掉，下次收信再整理（REQ-11）
+    p_expected_version_no: token === SYSTEM ? (latest?.version_no ?? 0) : null,
     p_actor: who.person.id,
     p_login: null,
     p_changes: null,
@@ -134,7 +135,8 @@ async function save({ db }, token, { who, caseRow }, args) {
   const saved = await db.saveVersion({
     p_case_id: caseRow.id,
     p_requirement: payloadOf(config, req, carryConflicts(previous, r.applied, r.fields)),
-    p_input_hash: await inputHash({ materials, config, manual: manualOf(r.fields) }),
+    // 收下但還沒整理進需求單的回信不算在這一版的素材裡，之後整理才會產生新版（EXT-01、NFR-01）
+    p_input_hash: await inputHash({ materials: materials.filter((m) => !m.inbound_mails?.some((r) => r.status === 'saved')), config, manual: manualOf(r.fields) }),
     p_expected_version_no: args.version_no,
     p_actor: who.person.id,
     p_login: { user_id: loginUserId(token), email: who.login_email ?? null },
