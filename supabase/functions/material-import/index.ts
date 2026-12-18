@@ -6,12 +6,14 @@
 //   upload：內容是一個檔案本身，標頭 x-batch-id、x-file-name（encodeURIComponent），回 { result, … }
 //   run   ：內容 { batch_id?, retry_id? }，處理下一批，回 { processed, remaining, stop? }；前端一直呼叫到 remaining 是 0。
 //           全部讀完、認完的那一次會歸戶；沒有新素材時呼叫就是「重新比對」
+//   scheduled：排程（pg_cron）每天一次，標頭 x-cron-secret；逐家把沒做完的素材接著做完，不看登入身分（e-4b、INT-11）
 // 標頭 x-client-code 是畫面上顯示的公司，只拿來核對：和目前身分不同就拒絕，避免切換身分時傳進別家（PERM-02）。
 // 公司一律取自身分，不採用前端傳的值。規則在 intake.js，讀寫資料在 data.js。
 import { createAi } from '../_shared/ai/index.js'
 import { geminiProvider } from '../_shared/ai/gemini.js'
 import { createDb } from './data.js'
 import { matchAll, receiveFile, retryFile, runBatch } from './intake.js'
+import { handleScheduled } from './schedule.js'
 
 const db = createDb({
   url: Deno.env.get('SUPABASE_URL') ?? '',
@@ -36,12 +38,20 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-action, x-batch-id, x-file-name, x-client-code',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-action, x-batch-id, x-file-name, x-client-code, x-cron-secret',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
 
 async function handle(req: Request) {
+  // 排程分支（e-4b）：只認 x-cron-secret，不經登入身分；公司由 schedule.js 逐家列出（PERM-02）。其餘照原本流程
+  if (req.headers.get('x-action') === 'scheduled') {
+    const result = await handleScheduled({
+      db, secret: req.headers.get('x-cron-secret') ?? '', expected: Deno.env.get('CRON_SECRET'),
+      makeAi: (cache) => createAi({ cache, provider }),
+    })
+    return reply(result.status, result.body)
+  }
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
   const who = token ? await db.whoami(token) : null
   if (!who?.person || !who?.client) return reply(403, { error: '沒有登入身分，請先登入或在頁首選身分' })
