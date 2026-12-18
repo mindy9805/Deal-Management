@@ -195,6 +195,9 @@ function historyText(a, defs) {
       return `修改「${def?.name ?? a.detail?.field_code ?? '欄位'}」：${historyValue(def, a.from_value)} → ${historyValue(def, a.to_value)}`
     }
   }
+  // FUP-07、FUP-03、STG-06：追問畫面寫下的兩種紀錄。通話內容只有這裡看得到
+  if (a.action === 'followup_reply_recorded') return `登記客戶回覆（回覆日 ${a.to_value ?? '未填'}）`
+  if (a.action === 'followup_phone_recorded') return `電話補件通話紀錄：${a.detail?.note ?? '（空）'}`
   if (a.entity === 'cases' && a.action === 'create') return '建立案件'
   if (a.entity === 'cases' && a.action === 'status') return `案件狀態：${a.from_value ?? '（空）'} → ${a.to_value ?? '（空）'}`
   return `${a.entity}／${a.action}` // 不認得的紀錄照實寫，不丟掉
