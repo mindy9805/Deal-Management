@@ -74,5 +74,22 @@ select is(public.save_reply('T1', (select mail from args) || '{"gmail_message_id
 select is((select count(*)::int from public.materials where case_id = 'f9000000-0000-4000-8000-000000000001'), 1, '沒有回填素材');
 reset role;
 
+-- 同一份信有人先手動上傳、歸到別的地方：不能標已回覆（F11）
+insert into public.material_batches (id, client_code, total, done, status) values ('f9000000-0000-4000-8000-000000000007', 'T1', 1, 1, 'done');
+insert into public.materials (client_code, batch_id, kind, file_name, sha256, status) values ('T1', 'f9000000-0000-4000-8000-000000000007', 'email', '手動上傳.eml', repeat('d', 64), 'done');
+set local role service_role;
+select is(public.save_reply('T1', (select mail from args) || '{"gmail_message_id":"g-6"}', 'f9000000-0000-4000-8000-000000000001', (select material from args) || jsonb_build_object('sha256', repeat('d', 64)), '2026-10-14', null)->>'status', 'needs_confirm', '手動上傳過、沒歸到這案');
+reset role;
+select is((select status from public.followups where id = 'f9000000-0000-4000-8000-000000000003'), 'sent', '沒有素材就不標已回覆');
+
+-- 重試中的信不能被別家公司接走（PERM-02）
+insert into public.cases (id, client_code, case_no, customer_name, owner_person_id)
+select 'f9000000-0000-4000-8000-000000000008', 'T2', 'T2-REPLY-SQL', '虛構他家公司', id from public.people where email = 't2-sales@example.test';
+set local role service_role;
+select is(public.save_reply('T1', (select mail from args) || '{"gmail_message_id":"g-7","status":"retry","attempts":1}', 'f9000000-0000-4000-8000-000000000001', null, null, null)->>'status', 'retry', '先記重試');
+select is(public.save_reply('T2', (select mail from args) || '{"gmail_message_id":"g-7","status":"ignored"}', 'f9000000-0000-4000-8000-000000000008', null, null, null)->>'duplicate', 'true', '別家拿不走');
+reset role;
+select is((select client_code || ':' || status from public.inbound_mails where gmail_message_id = 'g-7'), 'T1:retry', '紀錄還是原公司的');
+
 select * from finish();
 rollback;

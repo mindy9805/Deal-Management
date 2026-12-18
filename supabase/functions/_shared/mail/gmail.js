@@ -48,12 +48,21 @@ export function createGmail({ fetch, env, timeoutMs = 30_000 }) {
     throw unknownError() // 5xx、逾時，或說成功卻沒有信件編號
   }
 
-  // EXT-01：讀回信用。只發 GET；授權碼要有 gmail.readonly，沒有就說要重新授權
-  // missing：找不到時回這個值（郵件串被刪掉不算錯）
-  async function get(path, missing) {
+  // 一次收信要讀很多次：讀信的存取權杖一分鐘內沿用（TECH-03）。寄信照舊每次重拿
+  let cached = null
+  async function readToken() {
+    if (cached && Date.now() - cached.at < 60_000) return cached.token
     const token = await accessToken().catch(() => {
       throw readAuthError()
     })
+    cached = { token, at: Date.now() }
+    return token
+  }
+
+  // EXT-01：讀回信用。只發 GET；授權碼要有 gmail.readonly，沒有就說要重新授權
+  // missing：找不到時回這個值（郵件串被刪掉不算錯）
+  async function get(path, missing) {
+    const token = await readToken()
     const res = await fetch(READ_URL + path, { method: 'GET', signal: AbortSignal.timeout(timeoutMs), headers: { Authorization: `Bearer ${token}` } }).catch(() => null)
     if (!res) throw readError()
     if (res.status === 404 && missing !== undefined) return missing
@@ -67,18 +76,25 @@ export function createGmail({ fetch, env, timeoutMs = 30_000 }) {
   // 一個郵件串裡的每一封：編號與 Gmail 收到的時間（毫秒）
   async function thread(id) {
     const data = await get(`threads/${encodeURIComponent(id)}?format=minimal`, {})
-    return (data.messages ?? []).map((m) => ({ ...ref(m), receivedAt: Number(m.internalDate) }))
+    return (data.messages ?? []).map((m) => ({ ...ref(m), receivedAt: Number(m.internalDate) || null }))
   }
 
   async function search(query) {
-    const data = await get(`messages?${new URLSearchParams({ q: query, maxResults: '50' })}`)
-    return (data.messages ?? []).map(ref)
+    const found = []
+    let pageToken = null
+    for (let page = 0; page < 5; page++) { // 最多五頁，不讓一次收信無限翻下去
+      const data = await get(`messages?${new URLSearchParams({ q: query, maxResults: '50', ...(pageToken ? { pageToken } : {}) })}`)
+      found.push(...(data.messages ?? []).map(ref))
+      pageToken = data.nextPageToken
+      if (!pageToken) break
+    }
+    return found
   }
 
   // 原始信（.eml 的位元組）
   async function raw(id) {
     const data = await get(`messages/${encodeURIComponent(id)}?format=raw`)
-    if (!data.raw) throw readError()
+    if (!data.raw || !Number(data.internalDate)) throw readError()
     return { ...ref(data), receivedAt: Number(data.internalDate), size: data.sizeEstimate ?? null, bytes: fromBase64Url(data.raw) }
   }
 
