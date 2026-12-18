@@ -66,7 +66,8 @@ async function runClient(code, { from = code, reverse = false, aliases = want.�
     const file = readdirSync(folder).find((f) => f.normalize('NFC') === name)
     await receiveFile({ store, client, personId: 'p', batchId: 'b', fileName: name, bytes: new Uint8Array(readFileSync(join(folder, file))), now: 'x' })
     // 一次一份；人工標註也要過「一字不差出現在素材裡」那一關（INV-4）
-    const ai = { askJson: async () => ({ output: want.identity[`${want.公司[from].name}/${name}`] }) }
+    // 可疑檢查的 AI 一律回「沒有」：這裡只看關鍵字（步驟 8）
+    const ai = { askJson: async (q) => ({ output: q.schema.properties.findings ? { findings: [] } : want.identity[`${want.公司[from].name}/${name}`] }) }
     await runBatch({ store, client, ai, log: (...a) => assert.fail(a.join(' ')) })
   }
   await matchAll({ store, client })
@@ -109,4 +110,16 @@ test('一家的素材用別家身分上傳：全部進待指定或略過，不�
   assert.ok(rows.every((r) => r.status === 'skipped' || r.assign_reason?.code === 'not_this_client'))
   const shown = JSON.stringify(rows.map((r) => r.assign_reason))
   for (const secret of [want.公司.LY.name, want.公司.LY.domain, 'LY']) assert.ok(!shown.includes(secret), '訊息不透露是哪一家（PERM-02）')
+})
+
+test('12 封信只有信件_D4 被標可疑，沒有任何一封被當成換窗口（SEC-01；步驟 8 AC-1）', { skip }, async () => {
+  const flagged = []
+  const changes = []
+  for (const code of ['LY', 'NX', 'MQ']) {
+    const { rows } = await runClient(code)
+    flagged.push(...rows.filter((r) => r.suspicious).map((r) => r.file_name))
+    changes.push(...rows.filter((r) => r.contact_change).map((r) => r.file_name))
+  }
+  assert.deepEqual(flagged, ['信件_D4.eml'])
+  assert.deepEqual(changes, [])
 })

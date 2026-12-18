@@ -1,4 +1,5 @@
 // PRD 18.5、RPT-03：今日待辦從目前公司已存在的資料組成，工作天判定與 W05 共用。
+import { configFailureRows } from '../calc/config-failure.js'
 import { followupKinds } from './classify.js'
 import { shiftDay } from './workdays.js'
 import { reminderDays } from './rules.js'
@@ -39,6 +40,9 @@ export async function loadTodo(store, token, who, baseDate) {
   const { official, custom } = await store.calendar(token, who.client.code, start, shiftDay(baseDate, 370))
   const items = []
   const unassigned = []
+  // SEC-03：案件 → 換窗口狀態；有一封還沒查證就算待查證，確認換了的不列
+  const swapped = new Map()
+  for (const row of data.swaps ?? []) if (row.contact_decision !== 'changed' && swapped.get(row.case_id) !== 'pending') swapped.set(row.case_id, row.contact_decision === 'kept' ? 'kept' : 'pending')
 
   for (const c of cases) {
     const requirement = requirementByCase.get(c.id)
@@ -57,7 +61,7 @@ export async function loadTodo(store, token, who, baseDate) {
     for (const { kind, date, note } of followupKinds({ c, last, requirement, days, baseDate, official, custom })) {
       if (kind === 'reply_pending') add(kind, { sent_on: date, page: 'w04' })
       else if (kind === 'due_unknown') add(kind, { sent_on: last.sent_on, due_date: date, page: 'w05' })
-      else if (kind === 'phone') add(kind, { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), note: [c.contact_name, requirement.contact_phone].filter(Boolean).join(' '), page: 'w05' })
+      else if (kind === 'phone') add(kind, { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), note: (swapped.has(c.id) ? [c.contact_name, swapped.get(c.id) === 'kept' ? '原電話到進件匣看' : '換窗口待查證，原電話到進件匣看'] : [c.contact_name, requirement.contact_phone]).filter(Boolean).join(' '), page: 'w05' }) // SEC-03
       else add(kind, { sent_on: last.sent_on, due_date: date, missing: labels, page: 'w05', note, can_remind: kind === 'overdue' && last.kind !== 'overdue' })
     }
     if (requirement?.status === 'pending') add('requirement', { missing: (requirement.missing ?? []).map((item) => item.name).filter(Boolean), page: 'w04' })
@@ -68,6 +72,8 @@ export async function loadTodo(store, token, who, baseDate) {
   const calendarYear = Number(officialEnd?.slice(0, 4))
   return {
     base_date: baseDate, items, unassigned,
+    // CALC-09：試算撞到設定檔錯誤的案件，只給匯入那一版的業務主管（匯入者不在就給全部主管）
+    config_failures: who.role === 'manager' ? configFailureRows({ cases, calcs: data.calcs ?? [], configs, people }, who.person?.id) : [],
     calendar_pending: who.role === 'manager' && calendarYear && !confirmations.some((row) => row.year === calendarYear) ? calendarYear : null,
     // QUOTE-04：步驟 7 可供應同樣的案件、期限與動作欄位，W01 用同一個分組和表格。
     quote_items: [],

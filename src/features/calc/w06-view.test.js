@@ -294,3 +294,12 @@ test('匯入案件沒有試算：只有需求單待確認才鎖，仍可用舊�
   const pending = { ...requirement, status: 'pending' }
   assert.equal(buildW06View({ ...imported, requirement: pending, ready: notReady('not_confirmed') }).view.requirement.calc_locked, true)
 })
+
+test('試算失敗是設定檔的錯、而且已有新的生效版：提示到需求單重新整理（CALC-09）', () => {
+  const failed = { id: 'calc-2', status: 'failed', requirement_version_id: 'req-1', industry_config_id: 'cfg-1', inputs: {}, error: { reason: '公式錯', sheet: '計價項目', problems: [] } }
+  const of = (over) => buildW06View({ caseRow, people, requirement, config, calc: failed, ...over }).view.newer_config
+  assert.equal(of({ activeConfigId: 'cfg-9' }), true)
+  assert.equal(of({ activeConfigId: 'cfg-1' }), false)
+  assert.equal(of({ activeConfigId: null }), false)
+  assert.equal(of({ activeConfigId: 'cfg-9', calc: okCalc }), false)
+})

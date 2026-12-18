@@ -63,6 +63,11 @@ export function createFollowupData(options) {
     // FUP-01、REQ-13：只比對採用來源，讓信件排除確實由有爭議的合計拆出的約值。
     conflicts: (token, versionId) => versionId ? rows(token, 'conflicts', { select: 'field_code,resolved_at,adopted', requirement_version_id: `eq.${versionId}`, order: 'field_code.asc,id.asc' }) : [],
     hasSuspicious: async (token, caseId) => Boolean(await first(token, 'materials', { case_id: `eq.${caseId}`, suspicious: 'eq.true', select: 'id' })),
+    // SEC-03：換窗口要求的狀態。有一封還沒查證是 pending；查完有按「不換」的是 kept；沒有要求或已確認換了是 null
+    swapState: async (token, caseId) => {
+      const decisions = (await all(token, 'materials', { case_id: `eq.${caseId}`, contact_change: 'not.is.null', select: 'contact_decision', order: 'id.asc' })).map((row) => row.contact_decision)
+      return decisions.includes(null) ? 'pending' : decisions.includes('kept') ? 'kept' : null
+    },
     calcReady: (token, caseId) => rest('rpc/calc_ready', { token, body: { p_case_id: caseId } }),
     rounds: (token, caseId) => all(token, 'followups', { case_id: `eq.${caseId}`, select: followupFields, order: 'seq.desc,id.desc' }),
     log: (token, refId) => readDeliveryLog({ ...options, token, refId }),
@@ -86,17 +91,22 @@ export function createFollowupData(options) {
         return { quotes, approvals, configs, cases }
       }
       const cases = await all(token, 'cases', { ...client, status: 'in.(進行中,待補資料)', select: caseFields, order: 'case_no.asc' })
-      const [followups, requirements, people, configs, suspicious, confirmations, officialEnd] = await Promise.all([
+      const [followups, requirements, people, configs, suspicious, confirmations, officialEnd, calcs, swaps] = await Promise.all([
         all(token, 'followups', { ...client, sent_on: 'not.is.null', select: 'id,case_id,seq,kind,status,sent_on,due_date,replied_on,reply_version_no,requirement_version_id,is_imported,missing', order: 'seq.desc,id.asc' }),
         all(token, 'requirement_versions', { ...client, select: 'id,case_id,industry_config_id,version_no,status,missing,lead_status,contact_phone:field_values->contact_phone->>value', order: 'version_no.desc,id.asc' }),
-        all(token, 'people', { ...client, select: 'id,name', order: 'name.asc,id.asc' }),
-        all(token, 'industry_configs', { ...client, select: 'id,config_name,status,reminders:content->reminders', order: 'id.asc' }),
-        all(token, 'materials', { ...client, suspicious: 'eq.true', case_id: 'not.is.null', select: 'id,case_id,file_name', order: 'id.asc' }),
+        all(token, 'people', { ...client, select: 'id,name,system_role,active', order: 'name.asc,id.asc' }),
+        all(token, 'industry_configs', { ...client, select: 'id,config_name,version_no,status,imported_by_person_id,reminders:content->reminders', order: 'id.asc' }),
+        // SEC-01：標了「已處理」的不再列待辦
+        all(token, 'materials', { ...client, suspicious: 'eq.true', suspicious_handled_at: 'is.null', case_id: 'not.is.null', select: 'id,case_id,file_name', order: 'id.asc' }),
         rows(token, 'holiday_confirmations', { ...client, select: 'year' }),
         first(token, 'holidays', { select: 'date', order: 'date.desc' }),
+        // CALC-09：只有業務主管的待辦要看試算失敗；新的在前，每案取第一筆
+        role === 'manager' ? all(token, 'calc_results', { ...client, select: 'id,case_id,industry_config_id,status,error', order: 'created_at.desc,id.desc' }) : [],
+        // SEC-03：有換窗口要求、又沒確認換的案件，待辦上不給需求單的電話
+        all(token, 'materials', { ...client, contact_change: 'not.is.null', case_id: 'not.is.null', select: 'case_id,contact_decision', order: 'id.asc' }),
       ])
       const activeName = configNameOf((await first(token, 'clients', { code: `eq.${scope.code}`, select: 'config_file' }))?.config_file)
-      return { cases, followups, requirements, people, configs, suspicious, confirmations, officialEnd: officialEnd?.date, activeName }
+      return { cases, followups, requirements, people, configs, suspicious, confirmations, officialEnd: officialEnd?.date, activeName, calcs, swaps }
     },
   }
 }

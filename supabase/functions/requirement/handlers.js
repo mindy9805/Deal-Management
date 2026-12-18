@@ -5,6 +5,7 @@
 // 權限：只有這個案件的負責業務能呼叫（W04 業務可操作，業務主管和總經理唯讀）。資料庫函式還會再檢查一次（PERM-03）。
 // 版本、衝突、案件狀態、修改紀錄由資料庫函式一次寫完；同樣的素材、設定與手動值不產生新版本（NFR-01、INV-6）。
 import { createAi } from '../_shared/ai/index.js'
+import { shouldUpgrade } from '../calc/config-failure.js'
 import { RequirementDataError } from './data.js'
 import { buildCase } from './extract.js'
 import { buildSchema } from './rules/config.js'
@@ -78,8 +79,14 @@ function dataFailure(error) {
 async function build({ db, provider, fallback, sleep }, token, { who, caseRow }) {
   const [materials, latest] = await Promise.all([db.readMaterials(token, caseRow), db.readLatest(token, caseRow)])
   if (materials.length === 0) return problem(409, '這個案件還沒有素材可以整理，請先到 W02 上傳素材')
-  const config = await db.readConfig(token, caseRow, latest)
+  let config = await db.readConfig(token, caseRow, latest)
   if (!config?.content) return problem(409, '找不到這家公司生效的設定檔，請總經理到 W10 確認')
+  // CALC-09：上一次試算因設定檔錯誤失敗、而且已匯入生效的新版 → 這次改用新版（算成功過的不換，NFR-01）
+  const calc = await db.readLatestCalc(token, caseRow)
+  if (calc?.status === 'failed') {
+    const active = await db.readActiveConfig(token, caseRow, config.config_name)
+    if (active?.content && shouldUpgrade({ calc, boundId: config.id, activeId: active.id })) config = active
+  }
 
   const ai = createAi({ cache: db.aiCache(caseRow.client_code), provider, fallback, sleep, retryWaits: [2000, 4000] })
   // suspicious 只給規則程式標記出處（SEC-02）；不交給 AI，AI 的問題與快取不變（SEC-01、NFR-01）

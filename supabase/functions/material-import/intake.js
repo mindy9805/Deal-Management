@@ -8,6 +8,7 @@ import { PROMPT_VERSION, SCHEMA, TASK, cleanIdentity, emailOf, question } from '
 import { parseEmail } from './email.js'
 import { planMatches } from './match.js'
 import { dedupeKey } from './noise.js'
+import { SCREEN_SCHEMA, SCREEN_TASK, SCREEN_VERSION, aiFindings, keywordFindings, screenQuestion, screenResult } from './screen.js'
 import { parseText } from './text.js'
 
 export const MAX_BYTES = 1024 * 1024 // 每份上限 1 MB
@@ -78,13 +79,40 @@ async function identify(row, { ai, client }) {
   return { ...cleanIdentity(output, text, client), ...email }
 }
 
+// SEC-01、SEC-03（步驟 8 R-1～R-3）：客戶來信再查一次有沒有要我們照做的事。
+// 回傳 { row, patch }：patch 是查完要一起存的欄位；null 代表這次 AI 沒完成，下次再查
+async function screen(row, { store, ai, client, now }) {
+  const done = (patch) => ({ row, patch: { ...patch, screened_at: new Date(now()).toISOString() } })
+  if (row.content.missing_original) return done({}) // 內文是同事寫的，不是客戶來信
+  const keyword = keywordFindings(row.content.subject, row.content.text)
+  const only = (reason) => done({ ...screenResult(keyword, row.content, client), screen_error: reason })
+  const tries = row.screen_attempts ?? 0
+  if (tries >= MAX_TRIES) return only('AI 試了三次都沒有完成，只用關鍵字檢查')
+  // 先記「又試一次」再問：函式被平台中止也會算進三次
+  row = await store.update(row, { ...screenResult(keyword, row.content, client), screen_attempts: tries + 1 })
+  const { prompt, text } = screenQuestion(row.content)
+  try {
+    const { output } = await ai.askJson({ clientCode: client.code, task: SCREEN_TASK, promptVersion: SCREEN_VERSION, prompt, schema: SCREEN_SCHEMA, text })
+    const found = aiFindings(output, text)
+    const extra = found.filter((f) => !keyword.some((k) => k.type === f.type))
+    return done({ ...screenResult([...keyword, ...extra], row.content, client), screen_error: null })
+  } catch (e) {
+    if (e.kind === 'busy' || e.kind === 'config') {
+      await store.update(row, { screen_attempts: tries }) // 不是這份的問題，不算一次
+      throw e
+    }
+    return tries + 1 >= MAX_TRIES ? only('AI 試了三次都沒有完成，只用關鍵字檢查') : { row, patch: null }
+  }
+}
+
 const GAVE_UP = {
   read: { code: 'read', message: '檔案試了三次都讀不到，可以按「重新處理」' },
   ai: { code: 'ai', message: 'AI 試了三次都沒有可用的回答，可以按「重新處理」' },
 }
 
 // 處理下一批。回傳 { processed }，提早停下時多 stop（busy、config）
-export async function runBatch({ store, ai, client, now = Date.now, log = console.error }) {
+// startBy：呼叫端給的「最晚幾點可以開新的一份」（每日排程用，TECH-03）；沒給就只看這一批自己的 60 秒
+export async function runBatch({ store, ai, client, now = Date.now, log = console.error, startBy = Infinity }) {
   const start = now()
   let processed = 0
   // 開始一步之前先記「又試一次」。就算函式被平台中止、來不及記錯誤，也會算進三次，不會永遠卡在同一份（TECH-03）
@@ -94,11 +122,17 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
     return null
   }
   for (const waiting of await store.waiting(BATCH_SIZE)) {
-    if (now() - start > START_LIMIT_MS) break
+    if (now() - start > START_LIMIT_MS || now() > startBy) break
     processed++
     let row = waiting
     let step = row.status === 'pending' ? 'read' : 'ai'
     try {
+      // 已經認完人或歸戶、還沒查過的客戶來信：只補做可疑檢查（步驟 8 R-1）
+      if (row.status !== 'pending' && row.status !== 'parsed') {
+        const checked = await screen(row, { store, ai, client, now })
+        if (checked.patch) await store.update(checked.row, checked.patch)
+        continue
+      }
       if (!(row = await begin(row, step))) continue
       if (step === 'read') {
         const bytes = await store.readFile(row.storage_path)
@@ -108,6 +142,8 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
               // 電子報、自動回覆到這裡為止，不問 AI（INT-02、INT-03）
               ...(r.noise ? { status: 'skipped', skip_reason: r.noise } : { status: 'parsed' }),
               kind: r.kind, material_date: r.date, material_time: r.time, content: r.content, dedupe_key: r.noise === 'newsletter' ? null : await dedupeKey(r), attempts: 0,
+              // 關鍵字不用等 AI，讀完就先標（步驟 8 R-3）
+              ...(r.kind === 'email' && r.noise !== 'newsletter' ? screenResult(keywordFindings(r.content.subject, r.content.text), r.content, client) : {}),
             }
           : { status: 'failed', error: r.error }) // 讀不進來的列進處理失敗，其他照跑（INT-08）
         if (row?.status !== 'parsed') continue
@@ -115,10 +151,20 @@ export async function runBatch({ store, ai, client, now = Date.now, log = consol
         if (!(row = await begin(row, step))) continue
       }
       const identity = await identify(row, { ai, client })
-      await store.update(row, { status: 'identified', identity, attempts: 0 })
+      let extra = {}
+      if (row.kind === 'email') {
+        const checked = await screen(row, { store, ai, client, now })
+        row = checked.row
+        if (!checked.patch) {
+          await store.update(row, { attempts: 0 }) // 認人沒問題；等可疑檢查完成才算「已認人」
+          continue
+        }
+        extra = checked.patch
+      }
+      await store.update(row, { status: 'identified', identity, attempts: 0, ...extra })
     } catch (e) {
       if (e.kind === 'busy' || e.kind === 'config') {
-        await store.update(row, { attempts: row.attempts - 1 }) // 不是這份素材的問題，不算一次
+        if (step !== 'read' && ['pending', 'parsed'].includes(row.status)) await store.update(row, { attempts: row.attempts - 1 }) // 不是這份素材的問題，不算一次
         return e.kind === 'busy' ? { processed, stop: 'busy', wait_seconds: e.retryAfter ?? 20 } : { processed, stop: 'config', message: e.message }
       }
       log('material-import', step, waiting.id, e.kind ?? e) // 只記編號與原因，不記內容

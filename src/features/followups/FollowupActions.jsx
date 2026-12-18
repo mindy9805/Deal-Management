@@ -13,6 +13,8 @@ export function PhoneDialog({ view, busy, error, onSave, onClose }) {
     }>
       <div className="app-stack-sm">
         <p>{view.contact_name ? `聯絡 ${view.contact_name}` : '聯絡案件窗口'}{view.phone ? ` ${view.phone}` : ''}，詢問窗口信箱和下列待補資料。</p>
+        {view.swap_pending && <p className="cd-notice">有信件要求換窗口，還沒查證，這裡先不顯示需求單的電話。原窗口電話請到進件匣的「可疑信」查看。</p>}
+        {view.swap_kept && <p className="cd-notice">有信件要求換窗口，查證後不換。這裡不顯示需求單的電話，原窗口電話請到進件匣的「可疑信」查看。</p>}
         <DataTable caption="電話補件" columns={['缺項', '請再確認']} rows={Array.from({ length: Math.max(view.missing.length, view.approximate.length) }, (_, i) => ({
           key: i, cells: [view.missing[i]?.title ?? '—', view.approximate[i] ?? '—'],
         }))} />

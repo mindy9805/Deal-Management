@@ -85,9 +85,11 @@ const byWhen = (a, b) => compare(when(a), when(b))
 // materials：還沒定案的素材（已認人、業務還沒處理過的）與還沒記到備註的自動回覆
 // settled：已經定案、指紋和上面相同的信（後來才上傳的算重複）
 // 回傳要寫進資料庫的內容；cases 已經排好，編號由資料庫照順序給
-export function planMatches({ materials, settled, cases, aliases, client, newId }) {
+export function planMatches({ materials, settled, cases, aliases, client, newId, blockedEmails = [] }) {
   const table = aliasTable(aliases)
   const result = []
+  // SEC-03（步驟 8 R-9）：換窗口信提到、還沒查證成立的信箱，不能拿來補案件
+  const blocked = new Set([...blockedEmails, ...materials.flatMap((x) => x.contact_change?.emails ?? [])])
   const isAuto = (m) => m.skip_reason === 'auto_reply'
 
   // 1. 重複轉寄只算一次（INT-02）：已經處理過的優先，再來是寄出時間較早的
@@ -136,8 +138,11 @@ export function planMatches({ materials, settled, cases, aliases, client, newId 
       // 案件還沒有信箱：公司相同、是同一個人就補上；已經有信箱的不覆蓋（SEC-03）。只補空白，所以一案最多補一次
       if (samePerson.length === 1 && !samePerson[0].contact_email) {
         if (!samePersonName(contact, samePerson[0].contact_name)) return wait(m, 'contact_differs', because(samePerson, '公司與窗口姓氏相同'))
-        samePerson[0].contact_email = email
-        emails.push({ case_id: samePerson[0].id, email })
+        // 可疑信、換窗口信照樣歸戶，但信箱留空（SEC-01、SEC-03；R-9）
+        if (!m.suspicious && !m.contact_change && !blocked.has(email)) {
+          samePerson[0].contact_email = email
+          emails.push({ case_id: samePerson[0].id, email })
+        }
         return done(m, samePerson[0])
       }
       if (sameCompany.length) return wait(m, 'email_differs', because(sameCompany, '公司相同'))
@@ -161,7 +166,7 @@ export function planMatches({ materials, settled, cases, aliases, client, newId 
     const official = companies.map(table.official).find(Boolean)
     const formal = longest(companies.filter((n) => n.endsWith('公司')))
     const name = official ?? formal ?? longest(companies)
-    const c = { id: newId(), customer_name: name, contact_name: contact, contact_email: email, key: table.key(name), sure: Boolean(official ?? formal) }
+    const c = { id: newId(), customer_name: name, contact_name: contact, contact_email: m.contact_change || blocked.has(email) ? null : email, key: table.key(name), sure: Boolean(official ?? formal) }
     open.push(c)
     created.set(c.id, [])
     done(m, c)

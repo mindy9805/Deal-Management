@@ -74,6 +74,7 @@ function SalesTasks({ data, quotes, role, personId, scope, onScope }) {
           {data.calendar_pending && <p className="cd-notice"><StatusTag kind="info">{data.calendar_pending + ' 年假日表待確認'}</StatusTag> <Button to={pathOf('w10') + '?tab=holidays'}>前往設定</Button></p>}
         </section>
       )}
+      {role === 'manager' && data.config_failures?.length > 0 && <ConfigFailures items={data.config_failures} />}
       {quotes.loading && <p className="app-muted" role="status">正在讀取報價提醒…</p>}
       {quotes.error && (
         <p className="cd-notice" role="alert"><StatusTag kind="danger">報價提醒讀取失敗</StatusTag> {quotes.error}（下面的清單沒有包含報價與寄送失敗項目）</p>
@@ -82,6 +83,20 @@ function SalesTasks({ data, quotes, role, personId, scope, onScope }) {
         !quotes.loading && <p className="cd-empty">這個範圍目前沒有案件待辦。</p>
       )}
     </div>
+  )
+}
+
+// CALC-09：設定檔錯誤讓試算停住，匯入設定檔的業務主管要知道哪裡要修
+function ConfigFailures({ items }) {
+  return (
+    <section className="app-stack-sm">
+      <h2 className="app-h2">試算失敗：設定檔要修正（{items.length}）</h2>
+      <p className="app-muted">修正後重新匯入並經總經理覆核，再請業務到需求單按「重新整理需求單」。</p>
+      <DataTable caption="試算失敗：設定檔要修正" columns={['案件', '客戶', '設定檔', '出錯位置', '原因', '動作']} rows={items.map((item) => ({
+        key: item.case_no,
+        cells: [item.case_no, item.customer_name, item.config, item.where, item.reason, <Button key="action" to={pathOf('w10') + '?tab=configs'}>前往設定檔</Button>],
+      }))} />
+    </section>
   )
 }
 

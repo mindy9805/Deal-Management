@@ -108,6 +108,9 @@ function FollowupScreen({ caseNo, openPhone }) {
                   <p>{view.configured === 'auto' ? '自動寄出' : '預覽後寄出'}</p>
                   {view.suspicious && <p>來源含可疑信，這次須先預覽。</p>}
                   {view.contact_change && <p>窗口變更待確認，這次須先預覽。</p>}
+                  {/* SEC-03：查證前收件人不換；查證前和按「不換」後，需求單的電話都不顯示 */}
+                  {view.swap_pending && <p>有信件要求換窗口，還沒查證。收件人仍是原信箱。 <Button kind="text" to={pathOf('w02')}>到進件匣查證</Button></p>}
+                  {view.swap_kept && <p>換窗口查證後不換。原窗口電話到進件匣看。 <Button kind="text" to={pathOf('w02')}>到進件匣查看</Button></p>}
                   {!view.owner_assigned && <p>請業務主管先指派負責業務。</p>}
                   {view.owner_assigned && !view.can_edit && <p>寄信與補登由負責業務操作。</p>}
                 </section>

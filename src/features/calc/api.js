@@ -46,11 +46,15 @@ export async function loadW06({ client, caseNo, whoPersonId }) {
       : { data: [], error: null },
   ])
   if (config.error || approvals.error) return { ok: false, error: READ_FAILED }
+  // CALC-09：試算失敗時查同名的生效版，有新版才提示。查不到只是少一句提示，不擋畫面。
+  const active = calc?.status === 'failed' && config.data
+    ? await client.from('industry_configs').select('id').eq('config_name', config.data.config_name).eq('status', 'active').maybeSingle()
+    : null
 
   return {
     ok: true,
     ...buildW06View({
-      caseRow, people: people.data, requirement, config: config.data, calc, quotes: quotes.data, approvals: approvals.data, whoPersonId, ready: ready.data,
+      caseRow, people: people.data, requirement, config: config.data, calc, quotes: quotes.data, approvals: approvals.data, whoPersonId, ready: ready.data, activeConfigId: active?.data?.id ?? null,
     }),
   }
 }
