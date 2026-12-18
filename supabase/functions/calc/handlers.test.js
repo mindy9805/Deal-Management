@@ -27,6 +27,8 @@ function fixture() {
     whoami: async () => actor,
     readCase: async () => state.case,
     readState: async () => state,
+    // 資料庫函式 calc_ready 的回答；沒有指定時，已確認就當作可以試算
+    calcReady: async () => state.ready ?? { ready: state.requirement?.status === 'confirmed', version_id: state.requirement?.id ?? null, reasons: [] },
     saveRun: async (args) => {
       writes.push(args)
       state.calc = { ...args.p_calc, id: 'calc-' + writes.length }
@@ -153,6 +155,7 @@ test('設定版本優先取需求單，再取案件，最後按客戶設定名�
       approval_thresholds: [{ margin_min: '0.15', gross_limit: 2000000 }],
       industry_configs: [{ id: url.searchParams.get('id') ?? 'active' }],
       save_calc_run: { status: 'ok' },
+      calc_ready: { ready: true, version_id: 'req-1', reasons: [] },
     }[table]
     return Response.json(result)
   }
@@ -170,6 +173,9 @@ test('設定版本優先取需求單，再取案件，最後按客戶設定名�
   const configReads = requested.filter((r) => r.table === 'industry_configs')
   assert.equal(configReads.at(-1).params.get('config_name'), 'eq.cfg')
   assert.equal(configReads.at(-1).params.get('status'), 'eq.active')
+  // REQ-11、PERM-02：能不能試算用呼叫者權杖問資料庫
+  assert.equal((await db.calcReady('session', 'case-1')).ready, true)
+  assert.equal(requested.at(-1).table, 'calc_ready')
   assert.ok(requested.every((r) => r.auth === 'Bearer session' && r.key === 'anon'))
   await db.saveRun({})
   assert.equal(requested.at(-1).auth, undefined)
@@ -233,4 +239,27 @@ test('包裝裡 value 是空的就是「沒填」，不是「不是數字」（C
   const error = writes[0].p_calc.error
   assert.deepEqual(error.missing_fields, ['qty'])
   assert.equal(error.problems[0].reason, '需求單沒有填')
+})
+
+test('需求單已確認但 calc_ready 說不行：試算、加刪手動項目、改價都擋下、不留紀錄（REQ-11、REQ-14、Q-071-4）', async () => {
+  const cases = [
+    [{ ready: false, version_id: 'req-1', reasons: ['not_lead'] }, /待補資料/],
+    [{ ready: false, version_id: 'req-1', reasons: ['blocked'] }, /選項外的值/],
+    // 讀完需求單之後又出了新版本
+    [{ ready: true, version_id: 'req-2', reasons: [] }, /需求單已更新/],
+  ]
+  for (const [ready, message] of cases) {
+    const { state, writes, send } = fixture()
+    await send('run')
+    await send('add_item', { name: '加購', amount: 3000 })
+    const key = state.calc.inputs.manual_items[0].key
+    state.ready = ready
+    const tries = [['run'], ['add_item', { name: '再加', amount: 1 }], ['remove_item', { item_key: key }], ['reprice', { price: 9000 }]]
+    for (const [action, args] of tries) {
+      const result = await send(action, args)
+      assert.equal(result.status, 409, action)
+      assert.match(result.body.error, message, action)
+    }
+    assert.equal(writes.length, 2)
+  }
 })

@@ -5,6 +5,7 @@
 // 沒有送核按鈕：送核在步驟 6 的 W07。
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
+import CaseHead from '../components/CaseHead.jsx'
 import PageFrame from '../components/PageFrame.jsx'
 import { callCalc, loadW06 } from '../features/calc/api.js'
 import W06View from '../features/calc/W06View.jsx'
@@ -70,6 +71,19 @@ export default function W06CalcPage() {
         <div className="cd-notice" role="alert">
           <p>{error}</p>
         </div>
+      )}
+      {view && (
+        <CaseHead
+          caseNo={view.case.case_no}
+          stage={view.case.stage}
+          current="w06"
+          locked={view.requirement.calc_locked}
+          meta={
+            <span>
+              負責業務 {view.case.owner_name ?? '尚未指派'}｜產業設定：{view.case.config_label ?? '—'}
+            </span>
+          }
+        />
       )}
       {view && (
         <W06View

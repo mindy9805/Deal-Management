@@ -68,6 +68,8 @@ export function createCalcData({ url, anonKey, serviceKey, fetcher = fetch }) {
       const config = await readConfig(token, caseRow, requirement)
       return { case: caseRow, requirement, calc, quote, config, thresholds, baseDate: settings?.base_date ?? null }
     },
+    // REQ-11：能不能試算只問資料庫（W04、W05 也用同一支），用呼叫者權杖（PERM-02）
+    calcReady: (token, caseId) => rest('rpc/calc_ready', { token, body: { p_case_id: caseId } }),
     saveRun: (body) => rest('rpc/save_calc_run', { service: true, body }),
     saveQuote: (body) => rest('rpc/save_quote_version', { service: true, body }),
   }

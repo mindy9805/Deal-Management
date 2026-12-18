@@ -45,7 +45,9 @@ const draftQuote = {
     prev_price_net: 17000, base: 'calc', approval_reasons: ['毛利率 29.72% 不低於門檻 15%；含稅 18,900 未達 2,000,000 → 只需業務主管'],
   },
 }
-const base = { caseRow, people, requirement, config, calc: okCalc, quotes: [draftQuote], approvals: [], whoPersonId: 'p-sales' }
+// ready：資料庫函式 calc_ready 的回答
+const ready = { ready: true, version_id: 'req-1', reasons: [] }
+const base = { caseRow, people, requirement, config, calc: okCalc, quotes: [draftQuote], approvals: [], whoPersonId: 'p-sales', ready }
 
 test('成功的試算：金額原樣照搬，不重算（CORE-03）', () => {
   const { view } = buildW06View(base)
@@ -257,4 +259,38 @@ test('預算：需求單欄位存成 { value, raw… } 時顯示 value（CALC-06
   assert.equal(buildW06View({ ...base, requirement: boxedReq }).view.case.budget, 90000)
   const empty = { ...requirement, field_values: { budget_field: { raw: null, value: null, basis: null, sources: [] } } }
   assert.equal(buildW06View({ ...base, requirement: empty }).view.case.budget, null)
+})
+
+const notReady = (reason) => ({ ready: false, version_id: 'req-1', reasons: [reason] })
+
+test('能不能試算照 calc_ready：待確認、待補資料、被擋住、沒有需求單都鎖住並說明原因（REQ-11、REQ-14）', () => {
+  for (const [reason, text] of [['not_confirmed', /需求單還沒確認/], ['not_lead', /待補資料/], ['blocked', /選項外/]]) {
+    const { view } = buildW06View({ ...base, ready: notReady(reason) })
+    assert.equal(view.requirement.calc_locked, true, reason)
+    assert.match(view.requirement.lock_text, text)
+    assert.doesNotMatch(view.requirement.lock_text, /試算鎖住中/)
+  }
+  const none = buildW06View({ ...base, requirement: null, calc: null, quotes: [], ready: { ready: false, version_id: null, reasons: ['no_requirement'] } }).view
+  assert.equal(none.requirement.calc_locked, true)
+  assert.match(none.requirement.lock_text, /還沒有需求單/)
+  const open = buildW06View(base).view
+  assert.equal(open.requirement.calc_locked, false)
+  assert.equal(open.requirement.lock_text, null)
+  assert.equal(open.requirement.stale, false)
+  assert.equal(open.requirement_to, '/cases/C-001/requirements')
+})
+
+test('需求單改版並重新確認後，舊版的試算標為過期（REQ-11、FLOW-03）', () => {
+  const newer = { ...requirement, id: 'req-2', version_no: 3 }
+  const { view } = buildW06View({ ...base, requirement: newer, ready: { ready: true, version_id: 'req-2', reasons: [] } })
+  assert.equal(view.requirement.stale, true)
+  assert.equal(view.requirement.calc_locked, false)
+})
+
+test('匯入案件沒有試算：只有需求單待確認才鎖，仍可用舊報價改價（Q-067-7、STG-05）', () => {
+  const imported = { ...base, caseRow: { ...caseRow, is_imported: true }, calc: null }
+  assert.equal(buildW06View({ ...imported, ready: notReady('not_lead') }).view.requirement.calc_locked, false)
+  assert.equal(buildW06View({ ...imported, requirement: null, ready: notReady('no_requirement') }).view.requirement.calc_locked, false)
+  const pending = { ...requirement, status: 'pending' }
+  assert.equal(buildW06View({ ...imported, requirement: pending, ready: notReady('not_confirmed') }).view.requirement.calc_locked, true)
 })

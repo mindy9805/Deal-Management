@@ -21,15 +21,16 @@ export async function loadW06({ client, caseNo, whoPersonId }) {
   const caseRow = found.data
 
   const byCase = (table, columns) => client.from(table).select(columns).eq('case_id', caseRow.id)
-  const [people, requirements, calcs, quotes] = await Promise.all([
+  const [people, requirements, calcs, quotes, ready] = await Promise.all([
     client.from('people').select('id,name,system_role'),
     byCase('requirement_versions', 'id,version_no,status,field_values,industry_config_id').order('version_no', { ascending: false }).limit(1),
     byCase('calc_results', 'id,status,requirement_version_id,industry_config_id,inputs,derived,items,cost,mgmt_fee,suggested_price,floor_price,gross,margin,summary,error,created_at')
       .order('created_at', { ascending: false }).limit(1),
     byCase('quotes', 'id,version_no,status,calc_result_id,price_net,tax,gross,margin,below_floor_reason,approval_level,is_imported,created_at,created_by_person_id,submitted_at,summary')
       .order('version_no', { ascending: false }),
+    client.rpc('calc_ready', { p_case_id: caseRow.id }), // REQ-11：能不能試算只問資料庫，畫面不自己判斷
   ])
-  if ([people, requirements, calcs, quotes].some((r) => r.error)) return { ok: false, error: READ_FAILED }
+  if ([people, requirements, calcs, quotes, ready].some((r) => r.error)) return { ok: false, error: READ_FAILED }
 
   const requirement = requirements.data[0] ?? null
   const calc = calcs.data[0] ?? null
@@ -49,7 +50,7 @@ export async function loadW06({ client, caseNo, whoPersonId }) {
   return {
     ok: true,
     ...buildW06View({
-      caseRow, people: people.data, requirement, config: config.data, calc, quotes: quotes.data, approvals: approvals.data, whoPersonId,
+      caseRow, people: people.data, requirement, config: config.data, calc, quotes: quotes.data, approvals: approvals.data, whoPersonId, ready: ready.data,
     }),
   }
 }
