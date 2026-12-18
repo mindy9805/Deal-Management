@@ -8,6 +8,7 @@ const STATUS = {
   skipped: { text: '已略過', kind: 'neutral' },
   failed: { text: '處理失敗', kind: 'danger' },
 }
+const isReply = (m) => m.batch?.source === 'reply' // EXT-01：系統自己收的回信，不是人上傳的
 const isWaiting = (m) => m.status === 'identified' && m.assign_status === 'pending'
 export const statusOf = (m) => STATUS[isWaiting(m) ? 'waiting' : m.status] ?? { text: '處理中', kind: 'info' }
 // 放在哪個頁籤；「處理結果」另外也列出全部沒失敗的
@@ -40,6 +41,7 @@ export function describe(m, all = []) {
   if (m.status === 'failed') return m.error?.message ?? '讀不進來'
   if (m.status === 'pending') return m.storage_path ? '等待處理' : '上次沒有傳完，請把這個檔案再上傳一次'
   if (m.status === 'parsed') return '內容已讀取，等 AI 認人'
+  if (isReply(m)) return '客戶回信；需求單更新結果看「回信紀錄」' // EXT-01：收下不代表需求單已更新
   if (m.assign_status === 'assigned') return `${m.assigned_by?.name ?? '業務'} 指定歸戶`
   if (m.missing_original) return '同事寄來的信，找不到客戶原文'
   const { companies = [], contact, email, email_ambiguous: many } = m.identity ?? {}
@@ -74,8 +76,9 @@ export function assignRequest({ choice, other, company, contact }) {
   return id ? { ok: true, args: { p_choice: 'case', p_case_id: id } } : { ok: false, hint: '請選要歸到哪裡' }
 }
 
-// 最近一批的進度；還沒上傳過回 null
-export function batchProgress(rows) {
+// 最近一批上傳的進度；還沒上傳過回 null。收回信建的批次不算（EXT-01）
+export function batchProgress(all) {
+  const rows = all.filter((m) => !isReply(m))
   if (!rows.length) return null
   const last = rows.reduce((a, b) => (b.uploaded_at > a.uploaded_at ? b : a))
   const batch = rows.filter((m) => m.batch_id === last.batch_id)
@@ -103,3 +106,46 @@ export function nextStep(result, idle) {
   if (idle + 1 >= MAX_IDLE) return { message: result.stop === 'busy' ? `AI 太忙或今天的額度用完了，${keep}，晚點按「繼續處理」` : `處理沒有進展，${keep}，請稍後按「繼續處理」` }
   return { wait: result.wait_seconds ?? 5, idle: idle + 1 }
 }
+
+// EXT-01：收信間隔是設定值，畫面照著寫
+export const intervalText = (minutes) => (minutes ? (minutes === 60 ? '每小時' : `每 ${minutes} 分鐘`) : null)
+
+// EXT-01：按「收取回信」之後，後端回的各項件數 → 一段白話
+export function fetchSummary(r) {
+  const parts = [
+    r.applied && `${r.applied} 封已回填需求單`,
+    r.needs_confirm && `${r.needs_confirm} 封要業務看一下`,
+    r.skipped && `${r.skipped} 封略過（自動回覆或不是回信）`,
+    r.failed && `${r.failed} 封讀不進來`,
+    r.waiting && `${r.waiting} 封已收下，需求單還沒更新，再按一次「收取回信」`,
+    r.stop === 'busy' && 'AI 太忙或今天的額度用完了，晚點再按一次',
+    r.stop === 'config' && 'AI 還沒設定好，回信先不收',
+    r.remaining && `還有 ${r.remaining} 封，再按一次「收取回信」`,
+  ].filter(Boolean)
+  if (!parts.length) return { kind: 'info', text: '沒有新的回信' }
+  const attention = r.needs_confirm || r.failed || r.waiting || r.remaining || r.stop
+  const more = r.needs_confirm || r.skipped || r.failed ? '。詳情看「回信紀錄」' : ''
+  return { kind: attention ? 'warning' : r.applied ? 'success' : 'info', text: parts.join('；') + more }
+}
+
+const REPLY_STATUS = {
+  new: { text: '處理中', kind: 'info' },
+  retry: { text: '檢查中', kind: 'info' },
+  saved: { text: '已收下，需求單待更新', kind: 'info' },
+  applied: { text: '已回填', kind: 'success' },
+  needs_confirm: { text: '要業務看', kind: 'warning' },
+  auto_reply: { text: '自動回覆', kind: 'neutral' },
+  ignored: { text: '沒有處理', kind: 'neutral' },
+  failed: { text: '讀不進來', kind: 'danger' },
+}
+
+// 回信紀錄一列（EXT-01）。寄件人、主旨是客戶寫的字，只當文字顯示
+export const replyRows = (mails, cases) => mails.map((m) => ({
+  key: m.id,
+  sentAtText: dateTime(m.received_at) || '—',
+  from: m.from_address || '—',
+  subject: m.subject || '—',
+  caseText: caseText(m, cases),
+  status: REPLY_STATUS[m.status] ?? REPLY_STATUS.new,
+  reason: m.reason ?? null,
+}))

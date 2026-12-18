@@ -4,7 +4,7 @@ import Button from '../../components/Button.jsx'
 import { StatusTag } from '../../components/StatusTag.jsx'
 import { dateTime } from '../../lib/format.js'
 
-export default function UploadPanel({ clientName, progress, busy, unfinished, onFiles, onResume }) {
+export default function UploadPanel({ clientName, progress, busy, unfinished, onFiles, onResume, replyPanel }) {
   const input = useRef(null)
   const take = (fileList) => {
     const files = [...fileList]
@@ -37,11 +37,7 @@ export default function UploadPanel({ clientName, progress, busy, unfinished, on
         {busy && <p className="app-sm" role="status">{busy}</p>}
         {!busy && unfinished > 0 && <div className="app-row"><Button onClick={onResume}>繼續處理（剩 {unfinished} 份）</Button></div>}
       </section>
-      <section className="cd-card app-stack-sm" aria-labelledby="w02-reply">
-        <h2 id="w02-reply" className="app-h3">客戶回信</h2>
-        <div className="app-row"><Button kind="primary" disabled>收取回信</Button></div>
-        <p className="app-sm app-muted">還沒開放</p>
-      </section>
+      {replyPanel}
     </div>
   )
 }

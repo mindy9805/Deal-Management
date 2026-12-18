@@ -2,7 +2,7 @@
 // 規則：INT-01～INT-06、INT-08、INT-11、TECH-03。只用虛構資料。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assignRequest, batchProgress, caseCounts, caseText, dateText, describe, isUnfinished, nextStep, statusOf, tabOf, uploadSummary } from './view-core.js'
+import { assignRequest, batchProgress, caseCounts, caseText, dateText, describe, fetchSummary, intervalText, isUnfinished, nextStep, replyRows, statusOf, tabOf, uploadSummary } from './view-core.js'
 
 const row = (o) => ({ id: 'm1', file_name: 'a.txt', status: 'done', assign_status: 'auto', storage_path: 'x', kind: 'note', material_date: '2026-10-07', material_time: null, error: null, identity: { companies: ['範例食品'], contact: '陳客戶', email: null }, author: '某甲', ...o })
 
@@ -97,4 +97,56 @@ test('指定歸戶：沒選不能送；開新案要填公司和窗口（INT-04�
   assert.deepEqual(assignRequest({ choice: 'other', other: 'c2' }), { ok: true, args: { p_choice: 'case', p_case_id: 'c2' } })
   assert.deepEqual(assignRequest({ choice: 'new', company: ' 範例 ', contact: ' 陳測試 ' }), { ok: true, args: { p_choice: 'new', p_customer_name: '範例', p_contact_name: '陳測試' } })
   assert.deepEqual(assignRequest({ choice: 'not_ours' }), { ok: true, args: { p_choice: 'not_ours' } })
+})
+
+// EXT-01：回信素材與回信紀錄
+const done = (o) => ({ ok: true, applied: 0, needs_confirm: 0, skipped: 0, failed: 0, waiting: 0, remaining: 0, ...o })
+
+test('回信素材在處理結果寫客戶回信；需要業務看的寫在回信紀錄（EXT-01）', () => {
+  const reply = row({ kind: 'email', batch: { source: 'reply' } })
+  assert.equal(describe(reply), '客戶回信；需求單更新結果看「回信紀錄」')
+  assert.equal(describe(row({ kind: 'email', batch: { source: 'upload' } })), '客戶：範例食品；窗口：陳客戶；沒有信箱')
+})
+
+test('回信不算上傳批次（EXT-01、INT-11）', () => {
+  const upload = row({ id: 'u', batch_id: 'b1', uploaded_at: '2026-10-07T01:00:00Z', batch: { source: 'upload' } })
+  const reply = row({ id: 'r', batch_id: 'b2', uploaded_at: '2026-10-14T01:00:00Z', batch: { source: 'reply' } })
+  assert.equal(batchProgress([upload, reply]).total, 1)
+  assert.equal(batchProgress([upload, reply]).uploaded_at, '2026-10-07T01:00:00Z')
+  assert.equal(batchProgress([reply]), null)
+})
+
+test('收信間隔照設定值顯示（EXT-01）', () => {
+  assert.equal(intervalText(60), '每小時')
+  assert.equal(intervalText(15), '每 15 分鐘')
+  assert.equal(intervalText(undefined), null)
+})
+
+test('收信結果用白話列出各有幾封（EXT-01）', () => {
+  assert.deepEqual(fetchSummary(done()), { kind: 'info', text: '沒有新的回信' })
+  assert.deepEqual(fetchSummary(done({ applied: 2 })), { kind: 'success', text: '2 封已回填需求單' })
+  assert.deepEqual(fetchSummary(done({ applied: 1, needs_confirm: 1, skipped: 2, failed: 1 })), {
+    kind: 'warning',
+    text: '1 封已回填需求單；1 封要業務看一下；2 封略過（自動回覆或不是回信）；1 封讀不進來。詳情看「回信紀錄」',
+  })
+  assert.match(fetchSummary(done({ waiting: 1 })).text, /1 封已收下，需求單還沒更新，再按一次/)
+  assert.match(fetchSummary(done({ remaining: 3 })).text, /還有 3 封，再按一次/)
+  assert.equal(fetchSummary(done({ remaining: 3 })).kind, 'warning')
+  assert.match(fetchSummary(done({ stop: 'busy', remaining: 1 })).text, /AI 太忙/)
+  assert.match(fetchSummary(done({ stop: 'config', remaining: 1 })).text, /AI 還沒設定好/)
+})
+
+test('回信紀錄：寄信時間用台北時間，結果與原因照收信紀錄（EXT-01、NFR-01）', () => {
+  const mail = { id: 'i1', received_at: '2026-10-14T16:30:00Z', from_address: 'a@b.example.test', subject: 'Re: 範例', case_id: 'c1', status: 'applied', reason: null }
+  const cases = [{ id: 'c1', case_no: 'T1-2610-001', customer_name: '範例公司', is_imported: false }]
+  const [r] = replyRows([mail], cases)
+  assert.deepEqual(r, { key: 'i1', sentAtText: '10/15 00:30', from: 'a@b.example.test', subject: 'Re: 範例', caseText: 'T1-2610-001 範例公司（新案）', status: { kind: 'success', text: '已回填' }, reason: null })
+  const [other] = replyRows([{ ...mail, id: 'i2', received_at: null, from_address: null, subject: null, case_id: null, status: 'needs_confirm', reason: '寄件人不是案件窗口' }], cases)
+  assert.equal(other.sentAtText, '—')
+  assert.equal(other.from, '—')
+  assert.equal(other.caseText, '—')
+  assert.deepEqual(other.status, { kind: 'warning', text: '要業務看' })
+  assert.equal(other.reason, '寄件人不是案件窗口')
+  const texts = ['retry', 'saved', 'auto_reply', 'ignored', 'failed', 'new'].map((status) => replyRows([{ ...mail, status }], cases)[0].status.text)
+  assert.deepEqual(texts, ['檢查中', '已收下，需求單待更新', '自動回覆', '沒有處理', '讀不進來', '處理中'])
 })
