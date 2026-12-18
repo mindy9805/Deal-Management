@@ -1,0 +1,53 @@
+# 發布前的自動測試（TECH-04）：任何分支推上來都跑，測試沒過就紅叉、不打包。
+# 這一版（e-3a）只測試，不部署；部署仍由 deploy.yml 在 main 上做。
+# 之後（e-3d，要 Mindy 同意）改成：main 上測試通過後才呼叫 deploy.yml。
+#
+# 需要的密鑰（由 Mindy 在 GitHub Settings → Secrets and variables → Actions 輸入）：
+#   PRIVATE_FILES_TGZ_B64  兩份產業設定檔＋試用客戶設定，打包後轉成文字（步驟見 .agentflow/e-3 的說明，Mindy 手上有）
+# 沒有這個密鑰時，Hsuan 的算例 A、B 會照她的設計算失敗（CI 上設定檔不見不能當作通過）。
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+
+      # 還原 _private/設定檔/（只放在 runner 上，不進 git；_private/ 已在 .gitignore）
+      - name: 還原測試用設定檔
+        env:
+          PRIVATE_FILES_TGZ_B64: ${{ secrets.PRIVATE_FILES_TGZ_B64 }}
+        run: |
+          if [ -z "$PRIVATE_FILES_TGZ_B64" ]; then
+            echo "::warning::沒有密鑰 PRIVATE_FILES_TGZ_B64，算例 A、B 會失敗（請 Mindy 輸入）"
+            exit 0
+          fi
+          mkdir -p _private
+          printf '%s' "$PRIVATE_FILES_TGZ_B64" | base64 -d | tar -xzf - -C _private
+          ls _private/設定檔 # 只印檔名
+
+      - run: npm run lint
+      - name: 自動測試（node --test，自動找全部測試檔）
+        run: node --test
+      - name: 確認能打包
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
