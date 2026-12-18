@@ -143,3 +143,13 @@ test('decideQuote：資料庫拒絕時回白話原因（PERM-02）', async () =>
   const result = await decideQuote({ client, quoteId: 'q-1', decision: 'approved' })
   assert.deepEqual(result, { ok: false, error: '只有業務主管或總經理可以核准或退回' })
 })
+
+test('loadW06：能不能試算問資料庫的 calc_ready；問不到就回讀取失敗（REQ-11、PERM-02）', async () => {
+  const tables = { cases: rows([caseRow]), people, requirement_versions: rows([]), calc_results: rows([]), quotes: rows([]), industry_configs: rows([]) }
+  const client = fakeClient({ tables, rpc: { calc_ready: { data: { ready: false, version_id: null, reasons: ['no_requirement'] }, error: null } } })
+  const result = await loadW06({ client, caseNo: 'C-001', whoPersonId: 'p-sales' })
+  assert.equal(result.view.requirement.calc_locked, true)
+  assert.deepEqual(client.calls.find((c) => c.rpc === 'calc_ready').args, { p_case_id: 'case-1' })
+  const broken = await loadW06({ client: fakeClient({ tables, rpc: { calc_ready: { data: null, error: { message: 'x' } } } }), caseNo: 'C-001', whoPersonId: 'p-sales' })
+  assert.equal(broken.ok, false)
+})

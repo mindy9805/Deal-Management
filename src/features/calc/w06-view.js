@@ -3,6 +3,7 @@
 // 純對應：金額、毛利率、核准層級都是後端存好的值，這裡原樣搬進 view，不加減乘除、不估、不改（CORE-03）。
 // 這個檔案不連資料庫；讀資料在 api.js，畫面在 W06View.jsx。
 import { pathOf } from '../../lib/roles.js'
+import { lockText } from '../requirements/view-core.js'
 
 // 狀態與層級的中文標籤（顯示用）
 const QUOTE_STATUS_LABEL = {
@@ -28,7 +29,7 @@ function sameRound(approval, quote) {
   return String(approval.decided_at) >= String(quote.submitted_at)
 }
 
-export function buildW06View({ caseRow, people = [], requirement = null, config = null, calc = null, quotes = [], approvals = [], whoPersonId = null }) {
+export function buildW06View({ caseRow, people = [], requirement = null, config = null, calc = null, quotes = [], approvals = [], whoPersonId = null, ready = null }) {
   const personById = new Map(people.map((p) => [p.id, p]))
   const nameOf = (id) => personById.get(id)?.name ?? null
 
@@ -39,6 +40,11 @@ export function buildW06View({ caseRow, people = [], requirement = null, config 
   const budgetValue = boxed !== null && typeof boxed === 'object' && 'value' in boxed ? boxed.value : boxed
 
   const requirementStatus = !requirement ? 'none' : requirement.status === 'confirmed' ? 'confirmed' : 'pending'
+
+  // REQ-11、Q-071-4：能不能試算照資料庫 calc_ready 的回答。匯入案件沒有試算、只用舊報價改價時，只有待確認才鎖（Q-067-7、STG-05）
+  const locked = caseRow.is_imported && !calc ? requirementStatus === 'pending' : ready?.ready !== true
+  // REQ-11：需求單改版並重新確認後，舊版算出來的金額不再顯示，要重新試算
+  const stale = requirementStatus === 'confirmed' && Boolean(calc) && calc.requirement_version_id !== requirement.id
 
   // PERM-03、CORE-02：只有這個案件的負責業務可以操作；真正的權限由後端檢查
   const canEdit = Boolean(whoPersonId) && caseRow.owner_person_id === whoPersonId
@@ -54,7 +60,15 @@ export function buildW06View({ caseRow, people = [], requirement = null, config 
       budget: orNull(budgetValue),
     },
     can_edit: canEdit,
-    requirement: { status: requirementStatus, version_no: requirement?.version_no ?? null },
+    requirement: {
+      status: requirementStatus,
+      version_no: requirement?.version_no ?? null,
+      calc_locked: locked,
+      // 畫面上已經有「試算鎖住中」標籤，這裡只留原因
+      lock_text: locked ? lockText(ready).text.replace(/^試算鎖住中：?/, '') || null : null,
+      stale,
+    },
+    requirement_to: pathOf('w04', { caseNo: caseRow.case_no }),
     calc: calc ? calcView(calc, nameOf, whoPersonId) : null,
     quote: null,
     history: historyView(quotes, nameOf),

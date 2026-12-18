@@ -207,9 +207,10 @@ export default function W06View(props) {
   function renderRequirementLocked() {
     return (
       <div className="cd-notice app-stack-sm" data-rule="REQ-11">
-        <StatusTag kind="warning">需求單未確認</StatusTag>
-        <p>需求單確認後才能試算。</p>
+        <StatusTag kind="warning">試算鎖住中</StatusTag>
+        <p>{view?.requirement?.lock_text || '需求單確認後才能試算。'}</p>
         <div className="app-row">
+          <Button to={view?.requirement_to}>到需求單（W04）</Button>
           <Button kind="primary" disabled>
             試算
           </Button>
@@ -227,6 +228,23 @@ export default function W06View(props) {
         </h3>
         <p className="app-sm app-muted">
           需求單已確認{isBlank(requirementVersion) ? '' : `（第 ${requirementVersion} 版）`}，還沒有試算結果。
+        </p>
+        <div className="app-row">
+          <Button kind="primary" onClick={run} disabled={locked}>
+            試算
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
+  /* 需求單改版了：舊版的金額一律不顯示，只能重新試算（REQ-11） */
+  function renderStale() {
+    return (
+      <section className="cd-card app-stack-sm" data-rule="REQ-11">
+        <StatusTag kind="warning">試算已過期</StatusTag>
+        <p>
+          需求單已更新{isBlank(requirementVersion) ? '' : `為第 ${requirementVersion} 版`}，上一次試算是舊版的，請重新試算。
         </p>
         <div className="app-row">
           <Button kind="primary" onClick={run} disabled={locked}>
@@ -694,9 +712,10 @@ export default function W06View(props) {
 
   /* ---------- 決定要畫哪一種狀態 ---------- */
 
-  // 需求單待確認一律鎖住（REQ-11）；匯入案件沒有需求單（'none'）時，有匯入報價就能改價（Q-067-7）
+  // 需求單待確認或 calc_ready 說不行就鎖住（REQ-11）；匯入案件沒有需求單（'none'）時，有匯入報價就能改價（Q-067-7）
   let body
-  if (requirementStatus === 'pending') body = renderRequirementLocked()
+  if (requirementStatus === 'pending' || view?.requirement?.calc_locked) body = renderRequirementLocked()
+  else if (view?.requirement?.stale) body = renderStale()
   else if (calc && calc.status !== 'ok') body = renderFailed() // 不是 ok 一律當失敗，絕不顯示部分金額（CALC-09）
   else if (calc) body = renderSuccess()
   else if (quote) body = renderImported()

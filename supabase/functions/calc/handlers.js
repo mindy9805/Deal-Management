@@ -5,6 +5,11 @@ import { importedBasisOf, levelOf, negotiationOf, plainValue, priceAt, runCalc }
 const ACTIONS = new Set(['run', 'reprice', 'add_item', 'remove_item'])
 const REQ_CHANGED = '最新需求單尚未確認或已變更，請先確認需求單'
 const NO_THRESHOLDS = '讀不到這家公司的核准門檻，請總經理到 W10 確認設定'
+const LOCK_MESSAGE = {
+  not_confirmed: REQ_CHANGED,
+  not_lead: '需求單判定還是待補資料，補齊並重新確認後才能試算',
+  blocked: '有選項外的值被試算公式用到，請先到需求單歸類',
+}
 const response = (status, body) => ({ status, body })
 const problem = (status, error) => response(status, { ok: false, error })
 
@@ -24,8 +29,10 @@ export async function handleCalc(db, token, args) {
       return problem(403, '只有這個案件的負責業務可以操作')
     }
     const state = await db.readState(token, caseRow)
-    if (args.action === 'reprice') return await reprice(db, actor, state, args)
+    if (args.action === 'reprice') return await reprice(db, token, actor, state, args)
     if (state.requirement?.status !== 'confirmed') return problem(409, REQ_CHANGED)
+    const locked = await calcLock(db, token, state)
+    if (locked) return problem(409, locked)
     return await saveRun(db, actor, state, args)
   } catch (error) {
     if (error instanceof CalcError) return problem(400, error.reason)
@@ -38,6 +45,14 @@ export async function handleCalc(db, token, args) {
     console.error('calc 寫入或讀取失敗', error)
     return problem(500, '試算資料處理失敗，請稍後再試')
   }
+}
+
+// REQ-11、REQ-14、Q-071-4：最新版要已確認、是線索、沒有擋試算的選項外值才能算；回傳不能算的原因，可以算就回傳 null
+async function calcLock(db, token, state) {
+  const ready = await db.calcReady(token, state.case.id)
+  if ((ready?.version_id ?? null) !== (state.requirement?.id ?? null)) return '需求單已更新，請重新整理後再試'
+  if (ready?.ready === true) return null
+  return LOCK_MESSAGE[ready?.reasons?.[0]] ?? REQ_CHANGED
 }
 
 // CALC-07、APV-05：每次改價只更新這一版的金額快照，並留下前一版價格。
@@ -122,7 +137,7 @@ async function saveRun(db, actor, state, args) {
   return response(200, { ok: true, ...saved })
 }
 
-async function reprice(db, actor, state, args) {
+async function reprice(db, token, actor, state, args) {
   if (!Number.isSafeInteger(args.price) || args.price <= 0 || (args.reason != null && typeof args.reason !== 'string')) {
     return problem(400, '請填寫大於 0 的整數報價，理由請用文字')
   }
@@ -132,6 +147,8 @@ async function reprice(db, actor, state, args) {
   if (calc) {
     if (requirement?.status !== 'confirmed' || calc.requirement_version_id !== requirement.id) return problem(409, REQ_CHANGED)
     if (calc.status !== 'ok') return problem(409, '最新試算未成功，請先重新試算')
+    const locked = await calcLock(db, token, state)
+    if (locked) return problem(409, locked)
     const { cost, mgmt_fee, suggested_price, floor_price, summary } = calc
     basis = {
       cost, mgmt_fee, suggested_price, floor_price,
