@@ -229,6 +229,18 @@ test('AI 太忙：告訴使用者稍後再試，也不產生新版本', async ()
   assert.equal(db.state.calls.length, 0)
 })
 
+test('AI 失敗要寫進執行紀錄：案件、素材編號、種類、代碼；不寫檔名與內文（TECH-03）', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {})
+  const db = makeDb({ caseRow: { ...CASE, case_no: 'RA-2610-001' } })
+  const provider = makeProvider()
+  provider.fail = new AiError('busy', 'AI 太忙或額度用完', 30, { status: 429, limit: 'day' })
+  await build(db, provider)
+  assert.equal(logged.mock.callCount(), 1)
+  const line = logged.mock.calls[0].arguments.join(' ')
+  for (const part of ['RA-2610-001', 'm1', 'busy', '429', 'day']) assert.ok(line.includes(part), part)
+  assert.ok(!line.includes('.txt') && !line.includes(TEXT_A), line)
+})
+
 test('沒有素材、沒有設定檔：說清楚，不呼叫 AI', async () => {
   const provider = makeProvider()
   const empty = makeDb({ materials: [] })

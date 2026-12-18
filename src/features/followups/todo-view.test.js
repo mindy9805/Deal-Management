@@ -1,7 +1,7 @@
 // PRD 18.5、RPT-03、PERM-03、SEC-01：W01 畫面怎麼分組、排序。案件與人名都是虛構的。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CATEGORIES, todoView } from './todo-view.js'
+import { CATEGORIES, quoteItems, todoView } from './todo-view.js'
 
 const item = (case_no, kind, fields = {}) => ({ id: `${case_no}:${kind}`, case_no, kind, owner_id: 'p1', owner: '甲業務', ...fields })
 const unowned = { owner_id: null, owner: null }
@@ -51,4 +51,15 @@ test('18.5：摘要只數目前範圍看得到的件數', () => {
   const items = [item('T-1', 'overdue'), item('T-2', 'overdue', { owner_id: 'p2' }), item('T-3', 'phone'), item('T-4', 'requirement')]
   assert.deepEqual(view({ items }).counts, { overdue: 1, due_today: 0, reply_pending: 0, phone: 1 })
   assert.equal(view({ items }, 'sales', 'all').counts.overdue, 2)
+})
+
+test('QUOTE-04、STG-04：週報後端的報價三類轉成待辦列，日期照類別放，不自己算', () => {
+  const row = (category, fields = {}) => ({ owner_id: 'p1', owner: '甲業務', category, case_no: 'T-1', customer: '甲客戶', date: '2026-10-15', todo: '說明', ...fields })
+  const items = quoteItems([row('違規', { date: '2026-10-01' }), row('違規', { date: '2026-10-02' }), row('已過期報價'), row('快到期'), row('寄送失敗')])
+  assert.deepEqual(items.map((i) => [i.kind, i.sent_on ?? null, i.due_date ?? null]), [
+    ['violation', '2026-10-01', null], ['violation', '2026-10-02', null], ['quote_expired', null, '2026-10-15'], ['quote_due', null, '2026-10-15'],
+  ], '不認得的分類先不列')
+  assert.equal(new Set(items.map((i) => i.id)).size, 4, '同一案兩個違規版本不能共用編號')
+  assert.deepEqual([items[0].case_no, items[0].customer_name, items[0].owner_id, items[0].note, items[0].page], ['T-1', '甲客戶', 'p1', '說明', 'w07'])
+  assert.deepEqual(ids(view({ quote_items: items }).groups[0].items).length, 4)
 })

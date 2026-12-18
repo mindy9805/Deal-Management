@@ -6,6 +6,20 @@ export const CATEGORIES = {
   reply_pending: '已回覆，待更新需求單', phone: '業務電話補件', due_unknown: '期限待確認',
   suspicious: '可疑信', requirement: '待確認需求單', negotiation: '議價中',
 }
+// QUOTE-04、STG-04：週報後端 quote_todos 的分類。date 在違規是寄出日，其他兩類是有效期限
+const QUOTE_KINDS = { 違規: 'violation', 已過期報價: 'quote_expired', 快到期: 'quote_due' }
+
+export function quoteItems(rows) {
+  return rows.filter((row) => QUOTE_KINDS[row.category]).map((row, index) => {
+    const kind = QUOTE_KINDS[row.category]
+    return {
+      id: `${row.case_no}:${kind}:${index}`, kind, page: 'w07',
+      case_no: row.case_no, customer_name: row.customer, owner_id: row.owner_id, owner: row.owner, note: row.todo,
+      ...(kind === 'violation' ? { sent_on: row.date } : { due_date: row.date }),
+    }
+  })
+}
+
 const METRICS = ['overdue', 'due_today', 'reply_pending', 'phone']
 const priority = new Map(Object.keys(CATEGORIES).map((kind, index) => [kind, index]))
 const urgency = (a, b) => (priority.get(a.kind) ?? 99) - (priority.get(b.kind) ?? 99)

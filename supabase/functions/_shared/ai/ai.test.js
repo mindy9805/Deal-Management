@@ -75,6 +75,17 @@ test('Gemini：金鑰只放標頭，不放網址；不讓對方保留內容；�
   assert.deepEqual(sent[0].body.response_format.schema, SCHEMA)
 })
 
+test('Gemini：失敗時帶 HTTP 代碼，429 看得出是每日還是每分鐘限制，不帶對方的原文（TECH-03）', async () => {
+  const codes = async (status, body) => { try { await gemini(() => json(status, body)).p.ask(Q) } catch (e) { return [e.status, e.limit] } assert.fail('應該要失敗') }
+  const quota = (quotaId) => ({ error: { message: '原文', details: [{ violations: [{ quotaId }] }] } })
+  assert.deepEqual(await codes(429, quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier')), [429, 'day'])
+  assert.deepEqual(await codes(429, quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier')), [429, 'minute'])
+  assert.deepEqual(await codes(429, {}), [429, null], '看不出來就不猜')
+  assert.deepEqual(await codes(503, {}), [503, null])
+  assert.deepEqual(await codes(500, {}), [500, null])
+  assert.deepEqual(await codes(403, {}), [403, null])
+})
+
 test('Gemini：每種失敗分清楚，訊息不含金鑰與素材內容', async () => {
   const kind = async (respond, key) => { try { await gemini(respond, key).p.ask(Q) } catch (e) { assert.ok(e instanceof AiError, e); assert.ok(!/test-key|原文/.test(e.message)); return e } assert.fail('應該要失敗') }
   assert.equal((await kind(() => json(429, {}, { 'retry-after': '12' }))).retryAfter, 12)

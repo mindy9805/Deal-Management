@@ -52,7 +52,9 @@ const payloadOf = (config, req, conflicts) => ({
   conflicts,
 })
 
-function aiFailure(failed) {
+function aiFailure(failed, caseNo) {
+  // 事後查原因用：只寫案件、素材編號、種類與代碼，不寫檔名、內文或對方的原文（TECH-03）
+  console.error('requirement AI 失敗', JSON.stringify({ case_no: caseNo, failed: failed.map(({ material_id, kind, status, limit, message }) => ({ material_id, kind, status, limit, message })) }))
   const names = failed.map((f) => `「${f.file_name}」`).join('、')
   const hint = failed.some((f) => f.kind === 'busy')
     ? 'AI 現在太忙或額度用完，請稍後再按「重新整理需求單」'
@@ -84,7 +86,7 @@ async function build({ db, provider }, token, { who, caseRow }) {
   const sources = materials.map((m) => ({ id: m.id, kind: m.kind, file_name: m.file_name, date: m.material_date, content: m.content, suspicious: m.suspicious === true }))
   const extracted = await buildCase({ ai, clientCode: caseRow.client_code, content: config.content, materials: sources })
   // AC-11：少了一份素材的需求單看起來會像完整的，比沒有更危險，所以整案不產生新版本
-  if (!extracted.ok) return aiFailure(extracted.failed)
+  if (!extracted.ok) return aiFailure(extracted.failed, caseRow.case_no)
 
   // Q-071-3 選 A：業務手動填的值留著，新素材的不同說法列進衝突、標待確認
   const manual = manualOf(latest?.field_values)

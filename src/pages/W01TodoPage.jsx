@@ -4,13 +4,16 @@ import PageFrame from '../components/PageFrame.jsx'
 import Button from '../components/Button.jsx'
 import DataTable from '../components/DataTable.jsx'
 import { StatusTag, Tag } from '../components/StatusTag.jsx'
-import { useFollowupData } from '../features/followups/api.js'
+import { useFollowupData, useQuoteTodos } from '../features/followups/api.js'
 import { CATEGORIES, todoView } from '../features/followups/todo-view.js'
 import { dateShort } from '../lib/format.js'
 import { pathOf } from '../lib/roles.js'
 import { useSession } from '../lib/session.js'
 
-const actionText = { reply_pending: '更新需求單', requirement: '去確認', negotiation: '去改價', phone: '電話補件' }
+const actionText = {
+  reply_pending: '更新需求單', requirement: '去確認', negotiation: '去改價', phone: '電話補件',
+  violation: '看報價單', quote_expired: '看報價單', quote_due: '看報價單',
+}
 const dated = new Set(['overdue', 'due_today', 'quote_expired', 'quote_due', 'reply_pending', 'due_unknown'])
 
 export default function W01TodoPage() {
@@ -21,6 +24,7 @@ export default function W01TodoPage() {
 function TodoScreen({ role, personId }) {
   const { result, loading } = useFollowupData('todo')
   const [scope, setScope] = useState('mine')
+  const quotes = useQuoteTodos(role !== 'gm')
   const data = result?.todo
   const title = role === 'manager' ? '今日待辦（全公司）' : '今日待辦'
 
@@ -28,7 +32,7 @@ function TodoScreen({ role, personId }) {
     <PageFrame page="w01" title={title} subtitle={data ? '依基準日 ' + dateShort(data.base_date) + ' 計算' : undefined}>
       {!data ? <p className="app-muted" role={loading ? 'status' : 'alert'}>{loading ? '正在讀取今日待辦…' : result?.error}</p>
         : role === 'gm' ? <ManagementActions items={data.actions} />
-          : <SalesTasks data={data} role={role} personId={personId} scope={scope} onScope={setScope} />}
+          : <SalesTasks data={{ ...data, quote_items: quotes.items }} quotes={quotes} role={role} personId={personId} scope={scope} onScope={setScope} />}
     </PageFrame>
   )
 }
@@ -43,7 +47,7 @@ function ManagementActions({ items }) {
   ) : <p className="app-muted">目前沒有待核准或待覆核的項目。</p>
 }
 
-function SalesTasks({ data, role, personId, scope, onScope }) {
+function SalesTasks({ data, quotes, role, personId, scope, onScope }) {
   const { groups, counts, unassigned } = todoView({ data, role, personId, scope })
 
   return (
@@ -70,14 +74,12 @@ function SalesTasks({ data, role, personId, scope, onScope }) {
           {data.calendar_pending && <p className="cd-notice"><StatusTag kind="info">{data.calendar_pending + ' 年假日表待確認'}</StatusTag> <Button to={pathOf('w10') + '?tab=holidays'}>前往設定</Button></p>}
         </section>
       )}
-      {groups.length > 0 ? groups.map((group) => <TaskGroup key={group.key} group={group} editable={role === 'sales'} personId={personId} />) : (
-        <p className="cd-empty">這個範圍目前沒有案件待辦。</p>
+      {quotes.loading && <p className="app-muted" role="status">正在讀取報價提醒…</p>}
+      {quotes.error && (
+        <p className="cd-notice" role="alert"><StatusTag kind="danger">報價提醒讀取失敗</StatusTag> {quotes.error}（下面的清單沒有包含報價項目）</p>
       )}
-      {data.quote_items.length === 0 && (
-        <section className="app-stack-sm">
-          <h2 className="app-h2">快到期報價</h2>
-          <p className="app-muted">報價到期提醒尚未接入。</p>
-        </section>
+      {groups.length > 0 ? groups.map((group) => <TaskGroup key={group.key} group={group} editable={role === 'sales'} personId={personId} />) : (
+        !quotes.loading && <p className="cd-empty">這個範圍目前沒有案件待辦。</p>
       )}
     </div>
   )
