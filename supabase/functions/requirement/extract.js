@@ -185,7 +185,8 @@ export async function extractCase({ ai, clientCode, content, materials }) {
       continue
     }
     failed.push({ material_id: material.id, file_name: material.file_name, kind: error.kind, message: error.message, retryAfter: error.retryAfter, status: error.status, limit: error.limit })
-    if (error.kind === 'config' || error.kind === 'busy') break // 後面的也一樣會失敗，不再問
+    // 金鑰錯、額度用完：後面的也一樣會失敗，不再問。503 是暫時擠，其他份照問，答案先進快取（TECH-03）
+    if (error.kind === 'config' || (error.kind === 'busy' && error.status !== 503)) break
   }
   return failed.length ? { ok: false, failed } : { ok: true, materials: done, rejected }
 }

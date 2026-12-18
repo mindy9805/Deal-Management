@@ -367,3 +367,17 @@ test('資料庫擋下的錯誤翻成白話：沒權限 403、版本過期 409、
   assert.equal(r.status, 500)
   assert.doesNotMatch(JSON.stringify(r.body), /secret/)
 })
+
+test('整理：主要型號一直 503 → 等 2、4 秒後改問備援型號，需求單照常產生（TECH-03）', async () => {
+  const db = makeDb()
+  const provider = makeProvider()
+  provider.fail = new AiError('busy', 'AI 太忙或額度用完', null, { status: 503 })
+  const fallback = makeProvider()
+  fallback.model = 'fake-backup'
+  const waited = []
+  const r = await handleRequirement({ db, provider, fallback, sleep: async (ms) => void waited.push(ms) }, TOKEN, { action: 'build', case_no: 'RA-2610-001' })
+  assert.equal(r.status, 200)
+  assert.equal(r.body.lead_status, 'lead')
+  assert.deepEqual(waited, [2000, 4000])
+  assert.equal(fallback.asked, 1)
+})

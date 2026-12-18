@@ -234,3 +234,20 @@ test('「合約一年」的約是合約的約，不是約略：不補（REQ-04�
   const r = await extractMaterial({ ai: s.ai, clientCode: 'T1', content: FICTION, material: n })
   assert.deepEqual(r.candidates.map((c) => c.value_text), ['一年', '三天'])
 })
+
+test('503：這一份沒成功，其他份照問（答案先存起來），整件仍不產生需求單（R-2、TECH-03）', async () => {
+  const s = setup((q) => (q.text.includes('玫瑰') ? new AiError('busy', 'AI 太忙或額度用完', null, { status: 503 }) : say(cand({ field_code: 'money', excerpt: '預算五萬元', value_text: '五萬元' }))))
+    const r = await buildCase({ ai: s.ai, clientCode: 'T1', content: FICTION, materials: [mail, note] })
+  assert.equal(r.ok, false)
+  assert.equal(r.requirement, undefined)
+  assert.equal(s.calls.length, 2, '第一份失敗，第二份照問')
+  assert.equal(s.rows.size, 1, '成功的那份有存起來')
+  assert.deepEqual(r.failed.map((f) => f.material_id), ['e1'])
+})
+
+test('429（額度用完）：後面的素材不再問', async () => {
+  const s = setup([new AiError('busy', 'AI 太忙或額度用完', null, { status: 429 })])
+  const r = await extractCase({ ai: s.ai, clientCode: 'T1', content: FICTION, materials: [mail, note] })
+  assert.equal(r.ok, false)
+  assert.equal(s.calls.length, 1)
+})
