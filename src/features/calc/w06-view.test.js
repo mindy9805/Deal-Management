@@ -251,3 +251,10 @@ test('函式本身不做金額加減乘除（CORE-03）', async () => {
   assert.ok(!/(\w|\))\s*[*/]\s*(\w|\()/.test(code.replace(/'[^']*'|"[^"]*"|`[^`]*`|\/[^/\n]+\/[gimsuy]*/g, '')), '出現乘除')
   assert.ok(!/\b(price_net|gross|cost|amount|margin|tax|floor_price)\w*\s*[-+]\s*\w/.test(code), '出現金額加減')
 })
+
+test('預算：需求單欄位存成 { value, raw… } 時顯示 value（CALC-06、REQ-01）', () => {
+  const boxedReq = { ...requirement, field_values: { budget_field: { raw: '90000', value: 90000, basis: 'material', sources: [] } } }
+  assert.equal(buildW06View({ ...base, requirement: boxedReq }).view.case.budget, 90000)
+  const empty = { ...requirement, field_values: { budget_field: { raw: null, value: null, basis: null, sources: [] } } }
+  assert.equal(buildW06View({ ...base, requirement: empty }).view.case.budget, null)
+})

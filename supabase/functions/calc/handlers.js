@@ -1,6 +1,6 @@
 import { CalcError } from '../_shared/formula/decimal.js'
 import { CalcDataError } from './data.js'
-import { importedBasisOf, levelOf, negotiationOf, priceAt, runCalc } from './engine.js'
+import { importedBasisOf, levelOf, negotiationOf, plainValue, priceAt, runCalc } from './engine.js'
 
 const ACTIONS = new Set(['run', 'reprice', 'add_item', 'remove_item'])
 const REQ_CHANGED = '最新需求單尚未確認或已變更，請先確認需求單'
@@ -98,7 +98,7 @@ async function saveRun(db, actor, state, args) {
   if (result.ok && !state.thresholds) return problem(409, NO_THRESHOLDS)
   if (result.ok) {
     const budgetField = config.content.fields?.find((field) => field.lead_key === '預算')?.code
-    const budget = budgetField && Object.hasOwn(fieldValues, budgetField) ? fieldValues[budgetField] : null
+    const budget = budgetField && Object.hasOwn(fieldValues, budgetField) ? plainValue(fieldValues[budgetField]) : null // REQ-01
     const { cost, mgmt_fee, cost_plus_mgmt, suggested_price, floor_price, tax, margin_pct_1dp } = result
     const negotiation = negotiationOf({ budget, floor: floor_price, suggested: suggested_price })
     const basis = { cost, mgmt_fee, cost_plus_mgmt, suggested_price, floor_price, negotiation, base: 'calc' }

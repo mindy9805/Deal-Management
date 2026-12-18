@@ -8,7 +8,7 @@
 import { add, cmp, div, fromInt, isZero, mul, round, sub, toSafeInteger } from '../_shared/formula/decimal.js'
 import { CalcError, evaluate } from '../_shared/formula/evaluate.js'
 import { collectRefs, parseFormula } from '../_shared/formula/parser.js'
-import { TAX_LABEL, valuesOf } from '../calc/engine.js'
+import { plainValue, TAX_LABEL, valuesOf } from '../calc/engine.js'
 
 // APV-03：「計價項目」的金額公式引用合約月數，就是月費制（「設定檔的計價項目已乘合約月數」；設計 R-4、Q-098-3）
 const MONTHS_CODE = 'contract_months'
@@ -41,7 +41,7 @@ export function validDaysOf(content) {
 export function scopeOf({ content, fieldValues = {}, manualItems = [] }) {
   const blank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '')
   const unfilled = new Set((content?.fields ?? [])
-    .filter((f) => f.required === false && blank(fieldValues?.[f.code]))
+    .filter((f) => f.required === false && blank(plainValue(fieldValues?.[f.code]))) // REQ-01
     .map((f) => f.code))
   const rows = []
   for (const row of content?.scope ?? []) {
@@ -98,7 +98,7 @@ export function isMonthlyConfig(content) {
 export function monthlyOf({ content, items = [], fieldValues = {}, priceNet }) {
   if (!isMonthlyConfig(content)) return { ok: true, monthly: null }
 
-  const raw = fieldValues?.[MONTHS_CODE]
+  const raw = plainValue(fieldValues?.[MONTHS_CODE]) // REQ-01
   const months = typeof raw === 'number' ? raw : /^\d+$/.test(String(raw ?? '').trim()) ? Number(String(raw).trim()) : NaN
   if (!Number.isSafeInteger(months) || months <= 0) return fail('需求單的合約月數要是正整數，才能拆每月費用與前置費')
   if (!isMoney(priceNet) || priceNet <= 0) return fail('這一版沒有整約未稅報價，無法拆每月費用')
