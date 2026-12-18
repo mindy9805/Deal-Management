@@ -1,9 +1,10 @@
-// 用案件追蹤表的 15 筆既有案件跑週報（步驟 7-a；設計 A-120 AC-1、AC-2；PRD AC-05、RPT-06、STG-04、STG-05）。執行：node --test
-// 讀 _private/設定檔/ 的追蹤表與試用客戶設定，用 scripts/legacy-import/legacy-book.js 轉成資料（和 e-2 匯入同一支）。
+// 用案件追蹤表的 15 筆既有案件跑週報（步驟 7-a、7-b；設計 A-120 AC-1、AC-2、AC-3、AC-5、AC-12；
+// PRD AC-04 報價部分、AC-05、RPT-06、STG-04、STG-05、QUOTE-03、QUOTE-04）。執行：node --test
+// 讀 _private/設定檔/ 的追蹤表、試用客戶設定與三份產業設定，用 scripts/legacy-import/legacy-book.js 轉成資料（和 e-2 匯入同一支）。
 // _private/ 只在組員電腦，沒有就跳過；CI 也跳過（同 calc/private-cases.test.js）。
 // 測試裡不寫追蹤表的公司名、人名、案件編號（TECH-03）；只比對 PRD AC-05 本身寫的數字。
 // 預期數字照驗收對照表 AC-05，不得修改；對不上就停下來列出中間值（CLAUDE.md）。
-// AC-04 的報價部分（快到期、已過期、違規列進 ⑦）是 7-b；追問部分等 Mindy 4-b（設計 R-6、T-5）。
+// AC-04 的報價部分（快到期、已過期、違規列進 ⑦）在 7-b 測；追問部分等 Mindy 4-b（設計 R-6、T-5）。
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,14 +12,16 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { readXlsx, toBook } from '../../../tests/helpers/read-xlsx.js'
 import { parseLegacyBook } from '../../../scripts/legacy-import/legacy-book.js'
-import { buildReport, reportText } from './rules.js'
+import { parseConfigBook } from '../config-import/config-book.js'
+import { buildReport, classify, reportText } from './rules.js'
 
 const dir = fileURLToPath(new URL('../../../_private/設定檔/', import.meta.url))
 const TRACKER = '案件追蹤表_0915-1013.xlsx'
 const ROSTER = '試用客戶設定.xlsx'
+const CONFIG_FILES = ['產業設定_客服委外.xlsx', '產業設定_活動製作.xlsx', '產業設定_裝潢.xlsx']
 const skip = process.env.CI === 'true'
   ? 'CI 不執行素材案件'
-  : [TRACKER, ROSTER].some((f) => !existsSync(join(dir, f))) && '沒有 _private/設定檔/（只在組員電腦）'
+  : [TRACKER, ROSTER, ...CONFIG_FILES].some((f) => !existsSync(join(dir, f))) && '沒有 _private/設定檔/（只在組員電腦）'
 
 const BASE = '2026-10-14' // 教學情境的基準日（CORE-05）
 const ROLE = { 業務: 'sales', 業務主管: 'manager', 總經理: 'gm' }
@@ -48,9 +51,36 @@ function loadData() {
   })))
   return {
     clients,
-    data: { people, cases, quotes, approvals, audit_logs: [], mail_logs: [], materials: [], calc_results: [], followup_todos: null, holidays_last_date: null },
+    book,
+    data: { people, cases, quotes, approvals, audit_logs: [], mail_logs: [], materials: [], calc_results: [], industry_configs: [], followup_todos: null, holidays_last_date: null },
   }
 }
+
+// 7-b：代替 Eric 的 e-2f 補上匯入報價的有效期限（設計「怎麼驗證」：測試裡直接寫好有效期限）。
+// 每家用試用客戶設定指定的產業設定檔；案件記下該版設定；有效期限＝報價寄出日＋quote_valid_days（日曆天，QUOTE-03）
+const addDays = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+function withValidUntil() {
+  const { clients, book, data } = loadData()
+  const fileOf = new Map(book['客戶'].filter((r) => r.row > 2 && r.values[0]).map((r) => [r.values[0], r.values[3]]))
+  const configs = clients.map(({ code }) => {
+    const r = parseConfigBook(toBook(readXlsx(join(dir, fileOf.get(code)))))
+    assert.deepEqual(r.errors, [], `${code} 的產業設定沒通過匯入檢查`)
+    return { id: `cfg:${code}`, client_code: code, content: r.content }
+  })
+  const validDays = (code) => Number(configs.find((c) => c.client_code === code).content.reminders.find((x) => x.code === 'quote_valid_days').value)
+  return {
+    clients,
+    data: {
+      ...data,
+      industry_configs: configs,
+      // 代替 e-2f 記下案件的設定版本：匯入程式現在沒寫這一欄（設計「觀察到的事實」）。
+      // e-2f 只補有效期限、不記設定版本的話，週報讀不到提醒天數會整份失敗（rules.test.js 的 R-4 測試鎖住這個行為）
+      cases: data.cases.map((c) => ({ ...c, industry_config_id: `cfg:${c.client_code}` })),
+      quotes: data.quotes.map((q) => ({ ...q, valid_until: q.sent_on ? addDays(q.sent_on, validDays(q.client_code)) : null })),
+    },
+  }
+}
+const QUOTE_LABELS = ['違規', '已過期報價', '快到期', '報價沒有有效期限']
 
 test('AC-1 區間：基準日 10/14 → 10/8–10/14（RPT-01、CORE-05）', { skip }, () => {
   const { clients, data } = loadData()
@@ -97,6 +127,52 @@ test('既有案件的週報：新進 0 件（匯入的不算新進，STG-05）�
     assert.equal(r.overdue_followups.text, '追問分類尚未接上')
     assert.deepEqual(buildReport({ ...data, client_code: code }, BASE), r)
   }
+})
+
+test('AC-3（PRD AC-04 報價部分）快到期 10/15、10/16、10/16；已過期 10/12；違規 1 件；不在提案或已結案的不列（QUOTE-03、QUOTE-04、STG-04）', { skip }, () => {
+  const { clients, data } = withValidUntil()
+  const rows = clients.flatMap(({ code }) => classify({ ...data, client_code: code }, BASE)).filter((x) => QUOTE_LABELS.includes(x.label))
+  const pick = (label) => rows.filter((x) => x.label === label).map((x) => x.date).sort()
+  assert.deepEqual(pick('快到期'), ['2026-10-15', '2026-10-16', '2026-10-16'])
+  assert.deepEqual(pick('已過期報價'), ['2026-10-12'])
+  assert.equal(pick('報價沒有有效期限').length, 0)
+  // 違規：未核准就寄出的那一份（AC-05 的 845,000 元）
+  const violations = rows.filter((x) => x.label === '違規')
+  assert.equal(violations.length, 1)
+  const vCase = data.cases.find((c) => c.case_no === violations[0].case_no)
+  assert.equal(data.quotes.find((q) => q.case_id === vCase.id).price_net, 845000)
+  // 快到期、已過期都在提案階段、進行中（QUOTE-04）；有報價但不在提案或已結案的（驗收對照表列了 5 件）一件都不列
+  const caseOf = (no) => data.cases.find((c) => c.case_no === no)
+  for (const x of rows.filter((y) => y.label !== '違規')) {
+    assert.equal(caseOf(x.case_no).stage, '提案')
+    assert.equal(caseOf(x.case_no).status, '進行中')
+  }
+  const quoted = new Set(data.quotes.map((q) => q.case_id))
+  const notListed = data.cases.filter((c) => quoted.has(c.id) && !(c.stage === '提案' && c.status === '進行中'))
+  assert.equal(notListed.length, 5)
+  for (const c of notListed) assert.ok(!rows.some((x) => x.case_no === c.case_no && x.label !== '違規'))
+  // ⑥ 三家合計 3 件
+  assert.equal(clients.reduce((n, { code }) => n + buildReport({ ...data, client_code: code }, BASE).expiring_quotes.count, 0), 3)
+})
+
+test('AC-5 報價部分：違規那一家的 ⑦，違規與快到期分在兩位負責業務各自的段（RPT-03；段內排序由 rules.test.js 測）', { skip }, () => {
+  const { clients, data } = withValidUntil()
+  const reports = clients.map(({ code }) => buildReport({ ...data, client_code: code }, BASE))
+  const r = reports.find((x) => x.sent_quotes.items.some((i) => i.violation))
+  // 追問類等 Mindy 4-b；匯入的案件都有負責業務，沒有待指派
+  assert.deepEqual(r.todos.map((g) => g.rows.map((x) => x.label)).sort(), [['快到期'], ['違規']])
+  assert.ok(r.todos.every((g) => g.owner_id !== null))
+})
+
+test('AC-12 還沒補有效期限（e-2f 前）：提案中的報價都列「報價沒有有效期限」，不列快到期、已過期，也不會整份失敗', { skip }, () => {
+  const { clients, data } = loadData()
+  const rows = clients.flatMap(({ code }) => classify({ ...data, client_code: code }, BASE))
+  assert.equal(rows.filter((x) => x.label === '快到期' || x.label === '已過期報價').length, 0)
+  // 提案階段、進行中、有已寄出報價的每一案都列一次（AC-04 的 4 件到期＋違規那一件也在提案）
+  const proposing = data.cases.filter((c) => c.stage === '提案' && c.status === '進行中' && data.quotes.some((q) => q.case_id === c.id && q.sent_on))
+  assert.ok(proposing.length >= 4)
+  assert.deepEqual(rows.filter((x) => x.label === '報價沒有有效期限').map((x) => x.case_no).sort(), proposing.map((c) => c.case_no).sort())
+  assert.equal(rows.filter((x) => x.label === '違規').length, 1)
 })
 
 test('AC-04 追問部分：逾期、今天到期、已回覆待更新（等 Mindy 4-b 的追問分類，設計 R-6、T-5）', { skip, todo: '等 Mindy 4-b' }, () => {})

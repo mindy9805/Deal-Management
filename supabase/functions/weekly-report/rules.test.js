@@ -1,8 +1,8 @@
-// 週報規則（步驟 7-a；設計 A-120 R-1、R-3、R-6、AC-1、AC-5、AC-8、AC-9、AC-13）。執行：node --test
+// 週報規則（步驟 7-a、7-b；設計 A-120 R-1、R-3～R-6、AC-1、AC-3、AC-5、AC-8、AC-9、AC-12、AC-13）。執行：node --test
 // 規則：RPT-01（區間）、RPT-02、18.5（內容與順序）、RPT-03（業務要去做什麼的分組與排序）、RPT-05、RPT-06、RPT-07、
-//       STG-05（匯入的不算新進）、STG-06（人工操作件數）、FUP-09（假日表涵蓋到哪天）、INT-07、PERM-02、NFR-01、CORE-05。
+//       STG-05（匯入的不算新進）、STG-06（人工操作件數）、FUP-09（假日表涵蓋到哪天）、INT-07、PERM-02、NFR-01、CORE-05；
+//       7-b：QUOTE-03（有效期限）、QUOTE-04（快到期、已過期）、STG-04（違規）、CORE-01（提醒天數讀產業設定）。
 // 全部用假資料（範例公司）；素材的公司名、人名、案件編號不進 repo（TECH-03）。
-// 報價快到期、已過期與 ⑦ 的違規列（QUOTE-03、QUOTE-04、STG-04）是 7-b，這裡不測。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { TODO_ORDER, buildReport, classify, groupTodos, rangeLabel, reportRange, reportText } from './rules.js'
@@ -18,12 +18,20 @@ const people = [
 ]
 const kase = (o) => ({
   client_code: 'T1', owner_person_id: 'p-a', stage: '提案', status: '進行中',
-  created_on: '2026-09-20', last_updated_on: '2026-10-01', is_imported: false, ...o,
+  created_on: '2026-09-20', last_updated_on: '2026-10-01', is_imported: false, industry_config_id: 'cfg-1', ...o,
 })
 const quote = (o) => ({
   client_code: 'T1', version_no: 1, status: 'sent', price_net: 100000, sent_on: null, valid_until: null,
-  quote_no: null, is_imported: false, ...o,
+  quote_no: null, is_imported: false, calc_result_id: null, summary: null, ...o,
 })
+// 產業設定的「提醒設定」（QUOTE-03、QUOTE-04；CORE-01）。T2 是別家的設定
+const reminders = (remind, valid = '7') => [
+  { code: 'followup_workdays', value: '2' }, { code: 'quote_valid_days', value: valid }, { code: 'quote_remind_days', value: remind },
+]
+const CONFIGS = [
+  { id: 'cfg-1', client_code: 'T1', content: { reminders: reminders('2') } },
+  { id: 'cfg-x', client_code: 'T2', content: { reminders: reminders('9') } },
+]
 
 function baseData(over = {}) {
   return {
@@ -37,16 +45,17 @@ function baseData(over = {}) {
       kase({ id: 'c5', case_no: 'T1-2609-002', customer_name: '樣本診所', stage: '簽約', status: '已成交', is_imported: true, last_updated_on: '2026-10-08' }),
       kase({ id: 'c6', case_no: 'T1-2609-003', customer_name: '假想物流', stage: '提案', status: '未成交結案', is_imported: true, last_updated_on: '2026-10-07' }),
       kase({ id: 'c7', case_no: 'T1-2609-004', customer_name: '模擬建設', stage: '議價', owner_person_id: 'p-b' }),
-      kase({ id: 'x1', client_code: 'T2', case_no: 'T2-2610-001', customer_name: '別家客戶', created_on: '2026-10-10', owner_person_id: 'p-x' }),
+      kase({ id: 'x1', client_code: 'T2', case_no: 'T2-2610-001', customer_name: '別家客戶', created_on: '2026-10-10', owner_person_id: 'p-x', industry_config_id: 'cfg-x' }),
     ],
+    // 有效期限都在提醒區間之外，7-a 的測試只會多出 q2 的違規列（STG-04）
     quotes: [
-      quote({ id: 'q1', case_id: 'c3', sent_on: '2026-10-08', price_net: 186000, quote_no: 'Q-1' }),
-      quote({ id: 'q2', case_id: 'c4', sent_on: '2026-10-08', price_net: 845000, is_imported: true, quote_no: 'Q-2' }), // 沒有核准紀錄 → 違規
-      quote({ id: 'q3', case_id: 'c7', sent_on: '2026-10-07', price_net: 500000, quote_no: 'Q-3' }), // 區間前一天
+      quote({ id: 'q1', case_id: 'c3', sent_on: '2026-10-08', valid_until: '2026-11-07', price_net: 186000, quote_no: 'Q-1' }),
+      quote({ id: 'q2', case_id: 'c4', sent_on: '2026-10-08', valid_until: '2026-11-07', price_net: 845000, is_imported: true, quote_no: 'Q-2' }), // 沒有核准紀錄 → 違規
+      quote({ id: 'q3', case_id: 'c7', sent_on: '2026-10-07', valid_until: '2026-11-06', price_net: 500000, quote_no: 'Q-3' }), // 區間前一天
       quote({ id: 'q4', case_id: 'c7', version_no: 2, status: 'submitted', price_net: 480000 }), // 等待核准
       quote({ id: 'q5', case_id: 'c2', status: 'approved', price_net: 90000 }), // 核完、還沒寄：不是等待核准
       quote({ id: 'q6', case_id: 'c2', version_no: 2, status: 'draft', price_net: 95000 }), // 還沒送核
-      quote({ id: 'qx', client_code: 'T2', case_id: 'x1', sent_on: '2026-10-09', price_net: 777000 }),
+      quote({ id: 'qx', client_code: 'T2', case_id: 'x1', sent_on: '2026-10-09', valid_until: '2026-10-16', price_net: 777000 }),
       quote({ id: 'qx2', client_code: 'T2', case_id: 'x1', version_no: 2, status: 'submitted', price_net: 1 }),
     ],
     approvals: [
@@ -60,6 +69,7 @@ function baseData(over = {}) {
     mail_logs: [],
     materials: [],
     calc_results: [],
+    industry_configs: CONFIGS,
     followup_todos: null,
     holidays_last_date: '2026-12-31',
     ...over,
@@ -222,6 +232,7 @@ test('⑤ 接上追問分類：逾期的列 ⑤（含休假註記）；四類都
   ])
   const rows = r.todos.flatMap((g) => g.rows.map((x) => [g.owner, x.label, x.case_no]))
   assert.deepEqual(rows, [
+    ['範例業務乙', '違規', 'T1-2609-001'], // 7-b：假資料 q2 未核准就寄出（STG-04）
     ['範例業務乙', '追問逾期', 'T1-2610-003'],
     ['範例業務乙', '今天到期', 'T1-2609-001'],
     ['範例業務乙', '已回覆待更新', 'T1-2610-002'],
@@ -296,7 +307,7 @@ test('⑦ 用人員 id 分段：同名的兩位業務各自一段；負責業務
   )
   const g = buildReport(d, BASE).todos
   assert.deepEqual(g.map((x) => [x.owner_id, x.owner, x.rows.map((y) => y.case_no)]), [
-    ['p-a', '範例業務乙', ['T1-2610-003', 'T1-2610-002']], // 第二列是假資料的草稿報價（RPT-07）
+    ['p-a', '範例業務乙', ['T1-2609-001', 'T1-2610-003', 'T1-2610-002']], // 7-b 的違規列（q2，STG-04）、試算失敗、草稿報價（RPT-07）
     ['p-a2', '範例業務乙', ['T1-2610-012']],
     ['p-b', '範例業務甲', ['T1-2609-004']],
     ['p-gone', '（不在人員名單）', ['T1-2610-013']],
@@ -336,6 +347,7 @@ test('⑦ 補件與各種失敗：寄送失敗、讀取失敗、試算失敗（F
   })
   // classify 回傳 ⑦ 的每一列（已排好：先業務段、再急迫程度）
   assert.deepEqual(classify(d, BASE).map((x) => [x.owner, x.label, x.case_no, x.date]), [
+    ['範例業務乙', '違規', 'T1-2609-001', '2026-10-08'], // 7-b：假資料 q2 未核准就寄出（STG-04）
     ['範例業務乙', '試算失敗', 'T1-2610-002', '2026-10-11'],
     ['範例業務乙', '報價未送核', 'T1-2610-002', null], // 假資料的草稿報價（RPT-07）
     ['範例業務甲', '寄送失敗', 'T1-2609-004', '2026-10-13'],
@@ -344,11 +356,11 @@ test('⑦ 補件與各種失敗：寄送失敗、讀取失敗、試算失敗（F
   ])
   const g = buildReport(d, BASE).todos
   assert.deepEqual(g.map((x) => [x.owner, x.rows.map((y) => [y.category, y.label, y.case_no, y.date])]), [
-    ['範例業務乙', [['補件與各種失敗', '試算失敗', 'T1-2610-002', '2026-10-11'], ['補件與各種失敗', '報價未送核', 'T1-2610-002', null]]],
+    ['範例業務乙', [['違規', '違規', 'T1-2609-001', '2026-10-08'], ['補件與各種失敗', '試算失敗', 'T1-2610-002', '2026-10-11'], ['補件與各種失敗', '報價未送核', 'T1-2610-002', null]]],
     ['範例業務甲', [['補件與各種失敗', '寄送失敗', 'T1-2609-004', '2026-10-13']]],
     ['待指派', [['補件與各種失敗', '待指派新案', 'T1-2610-001', '2026-10-08'], ['補件與各種失敗', '讀取失敗', null, BASE]]],
   ])
-  const failed = g.flatMap((x) => x.rows)
+  const failed = g.flatMap((x) => x.rows).filter((x) => x.category === '補件與各種失敗')
   assert.match(failed.find((x) => x.label === '寄送失敗').todo, /gmail_auth/)
   assert.match(failed.find((x) => x.label === '讀取失敗').todo, /範例錄音\.m4a/)
   assert.match(failed.find((x) => x.label === '試算失敗').todo, /需求單缺欄位/)
@@ -357,7 +369,12 @@ test('⑦ 補件與各種失敗：寄送失敗、讀取失敗、試算失敗（F
 // ---- ⑦ 待指派的新案（RPT-03）、還沒送核的報價（RPT-07） ----
 test('⑦ 待指派的新案、還沒送核的報價：PRD RPT-03、RPT-07 明寫要列（排在補件與各種失敗，位置是推論）', () => {
   const d = {
-    client_code: 'T1', people: [people[0]], audit_logs: [], mail_logs: [], materials: [], calc_results: [], approvals: [],
+    client_code: 'T1', people: [people[0]], audit_logs: [], mail_logs: [], materials: [], calc_results: [], industry_configs: CONFIGS,
+    // 已寄出的 a3、a7 有核准、有效期限在提醒區間外：這個測試只看待指派與還沒送核，不產生 7-b 的報價列
+    approvals: [
+      { client_code: 'T1', quote_id: 'a3', step: 'manager', decision: 'approved', is_imported: false },
+      { client_code: 'T1', quote_id: 'a7', step: 'manager', decision: 'approved', is_imported: false },
+    ],
     followup_todos: null, holidays_last_date: null,
     cases: [
       kase({ id: 'n2', case_no: 'T1-2610-102', customer_name: '範例待補', owner_person_id: null, stage: '可行性評估', status: '待補資料', created_on: '2026-10-13' }),
@@ -376,11 +393,11 @@ test('⑦ 待指派的新案、還沒送核的報價：PRD RPT-03、RPT-07 明�
     quotes: [
       quote({ id: 'a1', case_id: 'd1', version_no: 1, status: 'draft' }),
       quote({ id: 'a2', case_id: 'd2', version_no: 1, status: 'draft' }), // 舊的草稿，已被新版取代
-      quote({ id: 'a3', case_id: 'd2', version_no: 2, status: 'sent', sent_on: '2026-10-01' }),
+      quote({ id: 'a3', case_id: 'd2', version_no: 2, status: 'sent', sent_on: '2026-10-01', valid_until: '2026-10-31' }),
       quote({ id: 'a4', case_id: 'd3', version_no: 1, status: 'draft' }),
       quote({ id: 'a5', case_id: 'd4', version_no: 1, status: 'submitted' }),
       quote({ id: 'a6', case_id: 'd5', version_no: 1, status: 'approved' }),
-      quote({ id: 'a7', case_id: 'd1', version_no: 0, status: 'sent', sent_on: '2026-09-01' }), // 版本編號小，不是最新
+      quote({ id: 'a7', case_id: 'd1', version_no: 0, status: 'sent', sent_on: '2026-09-01', valid_until: '2026-10-31' }), // 版本編號小，不是最新
       quote({ id: 'ax', client_code: 'T2', case_id: 'x1', version_no: 1, status: 'draft' }),
     ],
   }
@@ -408,6 +425,218 @@ test('⑦ 待指派的新案、還沒送核的報價：PRD RPT-03、RPT-07 明�
   assert.ok(!text.includes('T2-') && !text.includes('別家'))
   // ④ 等待核准只算已送核的，還沒送核的不算（RPT-07）
   assert.deepEqual(buildReport(d, BASE).awaiting_approval.items.map((x) => x.case_no), ['T1-2610-114'])
+})
+
+// ---- 7-b 報價快到期、已過期（QUOTE-03、QUOTE-04；設計 R-4、AC-3）、違規（STG-04；R-5）、沒有有效期限（AC-12） ----
+// 一家只有報價案件的小資料：提醒天數 2（cfg-1），基準日 10/14
+function quoteData(cases, quotes, over = {}) {
+  return {
+    client_code: 'T1', people, audit_logs: [], mail_logs: [], materials: [], calc_results: [], industry_configs: CONFIGS,
+    followup_todos: null, holidays_last_date: null,
+    cases, quotes,
+    // 預設每一版都有核准，只測到期；違規的測試自己拿掉
+    approvals: quotes.map((q) => ({ client_code: q.client_code, quote_id: q.id, step: 'manager', decision: 'approved', is_imported: false })),
+    ...over,
+  }
+}
+const QUOTE_LABELS = ['違規', '已過期報價', '快到期', '報價沒有有效期限']
+const quoteRowsOf = (d) => classify(d, BASE).filter((x) => QUOTE_LABELS.includes(x.label))
+
+test('AC-3 快到期、已過期：只看提案階段、進行中的案件；有效期限前 quote_remind_days 天起到當天是快到期，過了是已過期（QUOTE-04）', () => {
+  const cases = [
+    kase({ id: 'e1', case_no: 'T1-1', customer_name: '範例甲' }),
+    kase({ id: 'e2', case_no: 'T1-2', customer_name: '範例乙' }),
+    kase({ id: 'e3', case_no: 'T1-3', customer_name: '範例丙' }),
+    kase({ id: 'e4', case_no: 'T1-4', customer_name: '範例丁', owner_person_id: 'p-b' }),
+    kase({ id: 'e5', case_no: 'T1-5', customer_name: '範例戊' }),
+    kase({ id: 'e6', case_no: 'T1-6', customer_name: '範例己', stage: '範圍確認' }), // 離開提案：不列
+    kase({ id: 'e7', case_no: 'T1-7', customer_name: '範例庚', stage: '議價' }),
+    kase({ id: 'e8', case_no: 'T1-8', customer_name: '範例辛', status: '未成交結案' }), // 結案：不列
+    kase({ id: 'e9', case_no: 'T1-9', customer_name: '範例壬', status: '已成交', stage: '簽約' }),
+  ]
+  const quotes = [
+    quote({ id: 'v1', case_id: 'e1', sent_on: '2026-10-08', valid_until: '2026-10-16' }), // 10/14 起（10/16 前 2 天）→ 快到期（頭）
+    quote({ id: 'v2', case_id: 'e2', sent_on: '2026-10-08', valid_until: '2026-10-17' }), // 10/15 才開始 → 不列
+    quote({ id: 'v3', case_id: 'e3', sent_on: '2026-10-07', valid_until: '2026-10-14' }), // 有效期限當天 → 快到期（尾）
+    quote({ id: 'v4', case_id: 'e4', sent_on: '2026-10-05', valid_until: '2026-10-12' }), // 過了 → 已過期
+    quote({ id: 'v5', case_id: 'e5', sent_on: '2026-10-06', valid_until: '2026-10-13' }), // 前一天到期 → 已過期
+    quote({ id: 'v6', case_id: 'e6', sent_on: '2026-10-01', valid_until: '2026-10-08' }),
+    quote({ id: 'v7', case_id: 'e7', sent_on: '2026-10-08', valid_until: '2026-10-15' }),
+    quote({ id: 'v8', case_id: 'e8', sent_on: '2026-10-01', valid_until: '2026-10-08' }),
+    quote({ id: 'v9', case_id: 'e9', sent_on: '2026-10-08', valid_until: '2026-10-15' }),
+  ]
+  const d = quoteData(cases, quotes)
+  assert.deepEqual(quoteRowsOf(d).map((x) => [x.owner, x.category, x.label, x.case_no, x.date]), [
+    ['範例業務乙', '已過期報價', '已過期報價', 'T1-5', '2026-10-13'],
+    ['範例業務乙', '快到期', '快到期', 'T1-3', '2026-10-14'],
+    ['範例業務乙', '快到期', '快到期', 'T1-1', '2026-10-16'],
+    ['範例業務甲', '已過期報價', '已過期報價', 'T1-4', '2026-10-12'],
+  ])
+  const rows = classify(d, BASE)
+  assert.match(rows.find((x) => x.case_no === 'T1-4').todo, /重新報價（開新版本）或結案/) // QUOTE-04：不自動結案
+  assert.match(rows.find((x) => x.case_no === 'T1-1').todo, /有效期限/)
+
+  // ⑥ 快到期的報價：只列快到期，依有效期限排（18.5、QUOTE-04）
+  const r = buildReport(d, BASE)
+  assert.deepEqual(r.expiring_quotes, {
+    count: 2,
+    items: [
+      { case_no: 'T1-3', customer: '範例丙', owner: '範例業務乙', date: '2026-10-14' },
+      { case_no: 'T1-1', customer: '範例甲', owner: '範例業務乙', date: '2026-10-16' },
+    ],
+  })
+  const text = reportText(r)
+  assert.match(text, /⑥ 快到期的報價：2 件\n {3}T1-3 範例丙（範例業務乙）有效期限 10\/14\n {3}T1-1 範例甲（範例業務乙）有效期限 10\/16/)
+  assert.match(text, /已過期報價｜T1-4 範例丁｜10\/12｜/)
+
+  // INT-07：基準日改了就照新基準日重算（沒有新資料也一樣）
+  assert.deepEqual(classify(d, '2026-10-17').filter((x) => x.label === '快到期').map((x) => x.case_no), ['T1-2'])
+})
+
+test('AC-3 看每案最新一個已寄出的版本：寄出新版本，舊版就不列；新版還沒寄（草稿、送核中）不影響（QUOTE-04、APV-08）', () => {
+  const cases = [
+    kase({ id: 'f1', case_no: 'T1-1', customer_name: '範例甲' }),
+    kase({ id: 'f2', case_no: 'T1-2', customer_name: '範例乙' }),
+  ]
+  const quotes = [
+    quote({ id: 'w1', case_id: 'f1', version_no: 1, sent_on: '2026-10-01', valid_until: '2026-10-08' }), // 舊版過期
+    quote({ id: 'w2', case_id: 'f1', version_no: 2, sent_on: '2026-10-13', valid_until: '2026-10-20' }), // 新版還很久 → 整案不列
+    quote({ id: 'w3', case_id: 'f2', version_no: 1, sent_on: '2026-10-05', valid_until: '2026-10-12' }), // 過期
+    quote({ id: 'w4', case_id: 'f2', version_no: 2, status: 'draft' }), // 新版還沒寄
+    quote({ id: 'w5', case_id: 'f2', version_no: 3, status: 'submitted' }),
+  ]
+  const d = quoteData(cases, quotes)
+  assert.deepEqual(quoteRowsOf(d).map((x) => [x.label, x.case_no, x.date]), [['已過期報價', 'T1-2', '2026-10-12']])
+  // 輸入順序打亂，結果一樣（NFR-01）
+  assert.deepEqual(quoteRowsOf(quoteData([...cases].reverse(), [...quotes].reverse())), quoteRowsOf(d))
+})
+
+test('AC-12 匯入的報價還沒有有效期限：不分類，⑦ 列「報價沒有有效期限，無法判斷到期」，不自己補日期（QUOTE-03、設計 R-4）', () => {
+  const cases = [
+    kase({ id: 'g1', case_no: 'T1-1', customer_name: '範例甲', is_imported: true, industry_config_id: null }),
+    kase({ id: 'g2', case_no: 'T1-2', customer_name: '範例乙', is_imported: true, stage: '議價', industry_config_id: null }), // 不在提案：不需要有效期限
+  ]
+  const quotes = [
+    quote({ id: 'h1', case_id: 'g1', sent_on: '2026-10-01', valid_until: null, is_imported: true }),
+    quote({ id: 'h2', case_id: 'g2', sent_on: '2026-10-01', valid_until: null, is_imported: true }),
+  ]
+  const d = quoteData(cases, quotes)
+  const rows = quoteRowsOf(d)
+  assert.deepEqual(rows.map((x) => [x.owner, x.category, x.label, x.case_no, x.date]), [
+    ['範例業務乙', '補件與各種失敗', '報價沒有有效期限', 'T1-1', null],
+  ])
+  assert.match(rows[0].todo, /報價沒有有效期限，無法判斷到期/)
+  assert.deepEqual(buildReport(d, BASE).expiring_quotes, { count: 0, items: [] })
+  // 沒有設定版本也不會整份失敗：有效期限是空的，用不到提醒天數
+  assert.doesNotThrow(() => buildReport(d, BASE))
+})
+
+test('R-4 提醒天數讀這一版用的產業設定：試算記下的版本 → 改價摘要的版本 → 案件的版本；找不到或不是整數就整份週報產出失敗（QUOTE-04、CORE-01、APV-08）', () => {
+  const U1 = '11111111-1111-4111-8111-111111111111'
+  const configs = [
+    ...CONFIGS,
+    { id: 'cfg-calc', client_code: 'T1', content: { reminders: reminders('5') } },
+    { id: U1, client_code: 'T1', content: { reminders: reminders('4') } },
+    { id: 'cfg-bad', client_code: 'T1', content: { reminders: reminders('兩天') } },
+    { id: 'cfg-none', client_code: 'T1', content: { reminders: [{ code: 'quote_valid_days', value: '7' }] } },
+    { id: 'cfg-x5', client_code: 'T2', content: { reminders: reminders('5') } }, // 別家的設定（PERM-02）
+  ]
+  // 有效期限 10/19：提醒 5 天 → 10/14 起列；提醒 4 天以下 → 不列
+  const one = (caseOver, quoteOver, calc = []) => quoteData(
+    [kase({ id: 'k1', case_no: 'T1-1', customer_name: '範例甲', ...caseOver })],
+    [quote({ id: 'm1', case_id: 'k1', sent_on: '2026-10-12', valid_until: '2026-10-19', ...quoteOver })],
+    { industry_configs: configs, calc_results: calc },
+  )
+  const listed = (d) => quoteRowsOf(d).map((x) => x.label)
+  const calc = [{ id: 'r1', client_code: 'T1', case_id: 'k1', status: 'ok', industry_config_id: 'cfg-calc', created_at: '2026-10-10T01:00:00Z' }]
+  // 1. 試算記下的版本優先（5 天 → 列）
+  assert.deepEqual(listed(one({}, { calc_result_id: 'r1', summary: { industry_config_id: U1 } }, calc)), ['快到期'])
+  // 2. 沒有試算 → 改價摘要記下的版本（4 天 → 不列）；摘要不是 uuid 就不採用，改用案件的版本（2 天 → 不列）
+  assert.deepEqual(listed(one({ industry_config_id: 'cfg-calc' }, { summary: { industry_config_id: U1 } })), [])
+  assert.deepEqual(listed(one({ industry_config_id: 'cfg-calc' }, { summary: { industry_config_id: 'cfg-x5' } })), ['快到期'])
+  // 3. 案件的版本
+  assert.deepEqual(listed(one({ industry_config_id: 'cfg-calc' }, {})), ['快到期'])
+  assert.deepEqual(listed(one({ industry_config_id: 'cfg-1' }, {})), [])
+  // 找不到、不是整數、別家的設定 → 整份失敗並說明，不自己補數字（CORE-01）
+  for (const cfg of [null, 'cfg-none', 'cfg-bad', 'cfg-x5', 'cfg-missing']) {
+    assert.throws(() => buildReport(one({ industry_config_id: cfg }, {}), BASE), /quote_remind_days/, String(cfg))
+  }
+  // 試算結果在、但沒記設定版本 → 往下用改價摘要的版本（4 天 → 不列），和 6-a 相同
+  assert.deepEqual(listed(one({ industry_config_id: 'cfg-calc' }, { calc_result_id: 'r1', summary: { industry_config_id: U1 } }, [{ ...calc[0], industry_config_id: null }])), [])
+  // 改價摘要是合格的 uuid、卻指向別家或不存在的設定 → 整份失敗，不改用案件的版本
+  const U2 = '22222222-2222-4222-8222-222222222222'
+  const foreignU = [...configs, { id: U2, client_code: 'T2', content: { reminders: reminders('5') } }]
+  assert.throws(() => buildReport({ ...one({ industry_config_id: 'cfg-calc' }, { summary: { industry_config_id: U2 } }), industry_configs: foreignU }, BASE), /quote_remind_days/)
+  // 提醒天數要是正整數（和 6-a 的有效天數同一個檢查）；0 也擋下
+  const zero = [...configs, { id: 'cfg-0', client_code: 'T1', content: { reminders: reminders('0') } }]
+  assert.throws(() => buildReport({ ...one({ industry_config_id: 'cfg-0' }, {}), industry_configs: zero }, BASE), /quote_remind_days/)
+  // 報價記了試算、但資料裡沒有那一筆（data.js 沒讀齊）→ 整份失敗，不默默改用下一層（別家的同 id 試算也一樣找不到，PERM-02）
+  assert.throws(() => buildReport(one({ industry_config_id: 'cfg-1' }, { calc_result_id: 'r1' }), BASE), /試算結果/)
+  const foreignCalc = [{ ...calc[0], client_code: 'T2', industry_config_id: 'cfg-x5' }]
+  assert.throws(() => buildReport(one({ industry_config_id: 'cfg-1' }, { calc_result_id: 'r1' }, foreignCalc), BASE), /試算結果/)
+  // 匯入的報價補了有效期限、但案件沒有設定版本（e-2f 只補日期時）→ 整份失敗並說明；e-2f 要一併記設定版本（設計 R-4、T-0）
+  assert.throws(() => buildReport(one({ industry_config_id: null, is_imported: true }, { is_imported: true }), BASE), /quote_remind_days/)
+})
+
+test('基準日之後才寄出的版本，在這個基準日還不算寄出：不列違規、不取代舊版的到期判斷（CORE-05、INT-07、STG-04、QUOTE-04）', () => {
+  const cases = [kase({ id: 'b1', case_no: 'T1-1', customer_name: '範例甲' })]
+  const quotes = [
+    quote({ id: 'y1', case_id: 'b1', version_no: 1, sent_on: '2026-10-05', valid_until: '2026-10-06' }),
+    quote({ id: 'y2', case_id: 'b1', version_no: 2, sent_on: '2026-10-13', valid_until: '2026-10-20' }), // 沒核准
+  ]
+  const d = quoteData(cases, quotes, { approvals: [{ client_code: 'T1', quote_id: 'y1', step: 'manager', decision: 'approved', is_imported: false }] })
+  assert.deepEqual(classify(d, '2026-10-07').map((x) => [x.label, x.date]), [['已過期報價', '2026-10-06']])
+  assert.deepEqual(classify(d, BASE).map((x) => [x.label, x.date]), [['違規', '2026-10-13']])
+})
+
+test('R-5 違規：已寄出但沒有任何核准紀錄；未結案就列，排在該業務的第一位；不擋、不改報價（STG-04）', () => {
+  const cases = [
+    kase({ id: 's1', case_no: 'T1-1', customer_name: '範例甲', stage: '議價' }), // 不在提案也要列違規
+    kase({ id: 's2', case_no: 'T1-2', customer_name: '範例乙' }),
+    kase({ id: 's3', case_no: 'T1-3', customer_name: '範例丙', status: '未成交結案' }), // 結案：不列
+    kase({ id: 's4', case_no: 'T1-4', customer_name: '範例丁', status: '待補資料' }),
+    kase({ id: 's5', case_no: 'T1-5', customer_name: '範例戊' }),
+  ]
+  const quotes = [
+    quote({ id: 't1', case_id: 's1', sent_on: '2026-09-20', valid_until: '2026-09-27' }),
+    quote({ id: 't2', case_id: 's2', sent_on: '2026-10-13', valid_until: '2026-10-15' }), // 違規＋快到期：兩件事各列一行
+    quote({ id: 't3', case_id: 's3', sent_on: '2026-10-08', valid_until: '2026-10-15' }),
+    quote({ id: 't4', case_id: 's4', sent_on: '2026-10-09', valid_until: '2026-11-08' }), // 只有被退回的紀錄 → 違規
+    quote({ id: 't5', case_id: 's5', version_no: 1, status: 'approved', sent_on: null }), // 還沒寄 → 不是違規
+  ]
+  const approvals = [
+    { client_code: 'T1', quote_id: 't4', step: 'manager', decision: 'rejected', is_imported: false },
+  ]
+  const before = JSON.stringify(quotes)
+  const d = quoteData(cases, quotes, { approvals })
+  assert.deepEqual(quoteRowsOf(d).map((x) => [x.category, x.label, x.case_no, x.date]), [
+    ['違規', '違規', 'T1-1', '2026-09-20'], // 同類依寄出日排
+    ['違規', '違規', 'T1-4', '2026-10-09'],
+    ['違規', '違規', 'T1-2', '2026-10-13'],
+    ['快到期', '快到期', 'T1-2', '2026-10-15'],
+  ])
+  assert.match(classify(d, BASE)[0].todo, /未核准就寄出.*業務主管/)
+  assert.equal(JSON.stringify(quotes), before) // 不改報價（STG-04）
+  // 匯入的「匯入，無明細」核准紀錄算有核准（STG-05）
+  const imported = quoteData(cases, quotes, { approvals: quotes.map((q) => ({ client_code: 'T1', quote_id: q.id, step: 'manager', decision: 'approved', is_imported: true })) })
+  assert.deepEqual(quoteRowsOf(imported).map((x) => x.label), ['快到期'])
+  // ③ 照算並標違規（RPT-06，結案的也算本週寄出）；⑦ 違規只列未結案的
+  const r = buildReport(d, BASE)
+  assert.deepEqual(r.sent_quotes.items.map((x) => [x.case_no, x.violation]), [['T1-3', true], ['T1-4', true], ['T1-2', true]])
+  assert.equal(r.todos[0].rows[0].category, '違規')
+})
+
+test('7-b 報價三類只含這一家：別家的案件、報價、設定都不會出現（PERM-02、設計 INV-1）', () => {
+  const d = quoteData(
+    [kase({ id: 'a1', case_no: 'T1-1', customer_name: '範例甲' }), kase({ id: 'b1', client_code: 'T2', case_no: 'T2-1', customer_name: '別家客戶', owner_person_id: 'p-x', industry_config_id: 'cfg-x' })],
+    [quote({ id: 'qa', case_id: 'a1', sent_on: '2026-10-10', valid_until: '2026-10-15' }), quote({ id: 'qb', client_code: 'T2', case_id: 'b1', sent_on: '2026-10-01', valid_until: '2026-10-08' })],
+    { approvals: [] },
+  )
+  const rows = quoteRowsOf(d)
+  assert.deepEqual(rows.map((x) => [x.label, x.case_no]), [['違規', 'T1-1'], ['快到期', 'T1-1']])
+  assert.ok(!JSON.stringify(buildReport(d, BASE)).includes('T2-'))
+  // 換成產出 T2：只看得到 T2 自己的違規與已過期
+  assert.deepEqual(quoteRowsOf({ ...d, client_code: 'T2' }).map((x) => [x.label, x.case_no]), [['違規', 'T2-1'], ['已過期報價', 'T2-1']])
 })
 
 // ---- ⑧ 本週人工操作件數（STG-06）、⑨ 假日表（FUP-09） ----

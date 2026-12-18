@@ -1,11 +1,13 @@
-// 主管週報的規則（步驟 7-a；設計 A-120 R-1、R-3、R-6）：區間、①～⑨ 的內容與順序、⑦ 的分組排序、信件純文字。
+// 主管週報的規則（步驟 7-a、7-b；設計 A-120 R-1、R-3～R-6）：區間、①～⑨ 的內容與順序、⑦ 的分組排序、
+// 報價快到期／已過期／違規、信件純文字。
 // 規則：RPT-01（區間）、RPT-02、18.5（內容與順序）、RPT-03（業務要去做什麼）、RPT-04（每家一份）、RPT-05、RPT-06、RPT-07、
+//       QUOTE-03、QUOTE-04（報價到期）、STG-04（違規）、CORE-01（提醒天數讀產業設定）、
 //       STG-05、STG-06、FUP-09、INT-07、CORE-05（系統的今天＝基準日）、NFR-01（同一份資料同一個基準日，結果完全一樣）。
 // 純函式：不讀資料庫、不用 AI、不看電腦時間；件數與金額都在這裡算，前端只顯示（CORE-03、SYS-INV-001、設計 INV-2）。
 // 後端函式 weekly-report（Deno）與 node --test 共用，所以不 import 任何東西。
 //
 // 輸入 data（由 data.js 讀好；可以混了別家的資料，這裡只取 data.client_code 那一家，PERM-02、設計 INV-1）：
-//   client_code, people, cases, quotes, approvals, audit_logs, mail_logs, materials, calc_results,
+//   client_code, people, cases, quotes, approvals, audit_logs, mail_logs, materials, calc_results, industry_configs,
 //   followup_todos（Mindy 4-b 的追問分類 [{ case_id, category, date, note }]；還沒接上時為 null，設計 R-6）,
 //   holidays_last_date（假日表最後一天，沒有資料為 null）
 // 欄位名照資料庫（cases、quotes、approvals、audit_logs、mail_logs、materials、calc_results）。
@@ -14,6 +16,10 @@
 //   - people：含已停用的人員（負責業務停用了，案件仍屬於他那一段）
 //   - audit_logs：這一家 entity='cases' 的 status 與 manual 紀錄（② 本週成交／未成交結案、⑧ 人工操作）
 //   - mail_logs：這一家有 case_id 的追問、催辦、報價信紀錄（含 error_code）
+//   - 報價到期要的欄位（7-b，QUOTE-03、QUOTE-04）：cases.industry_config_id；quotes.valid_until、calc_result_id、summary；
+//     calc_results.industry_config_id；industry_configs 的 id、client_code、content（只用 content.reminders）。
+//     calc_results 要讀這一家的全部（至少每個報價 calc_result_id 指到的那幾筆，不能只讀本週）：
+//     報價記了試算、資料裡卻找不到，整份週報會失敗（不默默改用別層設定）
 
 const STAGES = ['可行性評估', '提案', '範圍確認', '議價', '簽約'] // STG-01
 const OPEN = new Set(['進行中', '待補資料']) // RPT-05：未結案
@@ -111,6 +117,7 @@ function scope(data, baseDate) {
     mailLogs: mine(data.mail_logs),
     materials: mine(data.materials),
     calcResults: mine(data.calc_results),
+    configs: mine(data.industry_configs),
     // 追問分類沒有 client_code：只收這一家案件的列
     followups: data.followup_todos === null || data.followup_todos === undefined
       ? null
@@ -158,9 +165,68 @@ function followupRows(s) {
   })
 }
 
-// 報價三類（違規、已過期報價、快到期）：7-b 在這裡補上（QUOTE-03、QUOTE-04、STG-04；設計 R-4、R-5）
-function quoteRows() {
-  return []
+// ---- 報價三類：違規、已過期報價、快到期（7-b；QUOTE-03、QUOTE-04、STG-04；設計 R-4、R-5） ----
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+// QUOTE-04、CORE-01：提醒天數讀這一版用的產業設定「提醒設定」quote_remind_days。
+// 找設定版本的順序和 6-a 的 app.quote_valid_days()、quote-doc/data.js 相同（APV-08）：
+// 試算記下的版本 → 改價時摘要記下的版本（要是 uuid）→ 案件的版本。只用這一家的設定（PERM-02）。
+// 找不到或不是正整數（和 6-a 的有效天數同一個檢查）：整份週報產出失敗並說明，不自己補數字。
+// 匯入的案件沒有設定版本：Eric 的 e-2f 補有效期限時要一併記下設定版本，否則這裡會失敗（設計 R-4、T-0）。
+function remindDays(s, q, c) {
+  const calc = q.calc_result_id ? s.calcResults.find((r) => r.id === q.calc_result_id) : null
+  // 資料庫有外鍵，記了試算就一定有那一筆；找不到代表資料沒讀齊，不默默改用下一層設定
+  if (q.calc_result_id && !calc) throw new Error(`找不到報價記下的試算結果：${c.case_no} 第 ${q.version_no} 版，週報無法產出`)
+  const summaryId = UUID.test(String(q.summary?.industry_config_id ?? '')) ? q.summary.industry_config_id : null
+  const configId = calc?.industry_config_id ?? summaryId ?? c.industry_config_id ?? null
+  const config = configId ? s.configs.find((x) => x.id === configId) : null
+  const reminders = Array.isArray(config?.content?.reminders) ? config.content.reminders : []
+  const text = String(reminders.find((r) => r?.code === 'quote_remind_days')?.value ?? '').trim()
+  if (!/^[0-9]{1,4}$/.test(text) || Number(text) <= 0) {
+    throw new Error(`產業設定沒有正確的報價提醒天數（提醒設定 quote_remind_days）：${c.case_no} 第 ${q.version_no} 版，週報無法產出`)
+  }
+  return Number(text)
+}
+
+// 到基準日為止已寄出的版本（CORE-05：系統的今天＝基準日；基準日之後才寄的，在這個基準日還不存在）
+const sentBy = (s, q) => typeof q.sent_on === 'string' && q.sent_on <= s.base
+
+// STG-04：已寄出、沒有核准紀錄的報價，只要案子還沒結案就一直列，給業務主管決定後續；不擋、不改報價
+function violationRows(s) {
+  return s.quotes.filter((q) => sentBy(s, q) && OPEN.has(s.caseById.get(q.case_id).status) && isViolation(s, q))
+    .map((q) => row(s, s.caseById.get(q.case_id), '違規', '違規', q.sent_on,
+      `報價第 ${q.version_no} 版未核准就寄出：由業務主管決定後續`))
+}
+
+// QUOTE-04：只看「提案」階段、狀態「進行中」的案件，每案看最新一個已寄出的版本（寄出新版本，舊版就不列）。
+//   有效期限前 quote_remind_days 天起到有效期限當天（含）→ 快到期；過了有效期限 → 已過期。
+//   案子離開提案、結案或寄出新版本就不再列；不另做「已跟進」按鈕（Q-120-3）。不自動結案。
+// QUOTE-03：有效期限讀存好的 valid_until（寄出時帶入）；匯入的還沒補（Eric e-2f）就不分類，
+//   改列「報價沒有有效期限，無法判斷到期」，不自己補日期（設計 AC-12）
+function expiryRows(s) {
+  const latestSent = new Map()
+  for (const q of s.quotes.filter((x) => sentBy(s, x)).sort(by((x) => x.case_id, (x) => x.version_no))) latestSent.set(q.case_id, q)
+  const base = dayMs(s.base)
+  const rows = []
+  for (const q of latestSent.values()) {
+    const c = s.caseById.get(q.case_id)
+    if (c.stage !== '提案' || c.status !== '進行中') continue
+    if (!q.valid_until) {
+      rows.push(row(s, c, FAILURES, '報價沒有有效期限', null, `報價沒有有效期限，無法判斷到期（第 ${q.version_no} 版）：請補上有效期限`))
+      continue
+    }
+    const until = dayMs(q.valid_until)
+    if (base > until) {
+      rows.push(row(s, c, '已過期報價', '已過期報價', q.valid_until, `報價已過有效期限：重新報價（開新版本）或結案`))
+    } else if (base >= until - remindDays(s, q, c) * DAY) {
+      rows.push(row(s, c, '快到期', '快到期', q.valid_until, `報價有效期限 ${md(q.valid_until)} 快到了：在期限前跟客戶確認`))
+    }
+  }
+  return rows
+}
+
+function quoteRows(s) {
+  return [...violationRows(s), ...expiryRows(s)]
 }
 
 // 待指派的新案（RPT-03、FUP-02）：不是匯入的、還沒結案、還沒指派負責業務，另列「待指派」一段，要業務主管去指派。
@@ -295,7 +361,7 @@ export function buildReport(data, baseDate) {
         return { connected: true, count: items.length, items, text: null }
       })()
 
-  // ⑥ 快到期的報價（QUOTE-04）：來自報價三類（7-b）
+  // ⑥ 快到期的報價（QUOTE-04）：和 ⑦ 的快到期同一批（設計 R-4）
   const expiring = rows.filter((x) => x.category === '快到期')
     .map((x) => ({ case_no: x.case_no, customer: x.customer, owner: x.owner, date: x.date }))
     .sort(by((x) => x.date, (x) => x.case_no))
