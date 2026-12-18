@@ -184,7 +184,7 @@ export async function extractCase({ ai, clientCode, content, materials }) {
       rejected.push(...result.rejected)
       continue
     }
-    failed.push({ material_id: material.id, file_name: material.file_name, kind: error.kind, message: error.message, retryAfter: error.retryAfter })
+    failed.push({ material_id: material.id, file_name: material.file_name, kind: error.kind, message: error.message, retryAfter: error.retryAfter, status: error.status, limit: error.limit })
     if (error.kind === 'config' || error.kind === 'busy') break // 後面的也一樣會失敗，不再問
   }
   return failed.length ? { ok: false, failed } : { ok: true, materials: done, rejected }

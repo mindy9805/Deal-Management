@@ -7,6 +7,12 @@ import { AiError } from './index.js'
 const URL_ = 'https://generativelanguage.googleapis.com/v1beta/interactions'
 export const MODEL = 'gemini-3.5-flash-lite'
 
+// 429 是哪一種限制：只認對方限制代號裡的「每日／每分鐘」，原文不帶出去（TECH-03）
+function limitOf(data) {
+  const text = JSON.stringify(data?.error ?? '')
+  return /per[ _]?day/i.test(text) ? 'day' : /per[ _]?minute/i.test(text) ? 'minute' : null
+}
+
 export function geminiProvider({ apiKey, fetch = globalThis.fetch, timeoutMs = 30_000, model = MODEL }) {
   async function ask({ prompt, schema, text }) {
     if (!apiKey) throw new AiError('config', 'AI 金鑰還沒設定')
@@ -23,12 +29,13 @@ export function geminiProvider({ apiKey, fetch = globalThis.fetch, timeoutMs = 3
     } catch {
       throw new AiError('temporary', 'AI 沒有回應')
     }
-    if (res.status === 429 || res.status === 503) throw new AiError('busy', 'AI 太忙或額度用完', Number(res.headers.get('retry-after')) || null)
-    if (res.status === 408 || res.status >= 500) throw new AiError('temporary', 'AI 暫時不能用')
+    const fail = (kind, message, retryAfter = null) => new AiError(kind, message, retryAfter, { status: res.status, limit: res.status === 429 ? limitOf(data) : null })
+    if (res.status === 429 || res.status === 503) throw fail('busy', 'AI 太忙或額度用完', Number(res.headers.get('retry-after')) || null)
+    if (res.status === 408 || res.status >= 500) throw fail('temporary', 'AI 暫時不能用')
     // 400 多半是這一份內容被退回，不是金鑰的問題：只算這一份失敗，不擋其他份（INT-08）
-    if (res.status === 400 && !/api.?key/i.test(JSON.stringify(data?.error ?? ''))) throw new AiError('bad_output', 'AI 不接受這份內容')
-    if (res.status === 402) throw new AiError('config', 'AI 帳號的預付餘額用完了（不是金鑰錯）')
-    if (!res.ok) throw new AiError('config', `AI 設定或金鑰不對（${res.status}）`)
+    if (res.status === 400 && !/api.?key/i.test(JSON.stringify(data?.error ?? ''))) throw fail('bad_output', 'AI 不接受這份內容')
+    if (res.status === 402) throw fail('config', 'AI 帳號的預付餘額用完了（不是金鑰錯）')
+    if (!res.ok) throw fail('config', `AI 設定或金鑰不對（${res.status}）`)
     const answer = data?.steps?.filter((s) => s.type === 'model_output').flatMap((s) => s.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('')
     if (data?.status !== 'completed' || !answer) throw new AiError('bad_output', 'AI 沒有給完整的回答')
     try {

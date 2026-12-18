@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase.js'
+import { callReport } from '../report/api.js'
+import { quoteItems } from './todo-view.js'
 
 // TECH-02、PERM-02：切換身分時由頁面重建並重新讀取。
 export async function followupRequest(body) {
@@ -25,4 +27,21 @@ export function useFollowupData(action, caseNo) {
     return () => { current = false }
   }, [action, caseNo, revision])
   return { result: entry?.result ?? null, loading: entry?.revision !== revision, reload: () => setRevision((n) => n + 1) }
+}
+
+// QUOTE-04、STG-04：W01 的報價三類，和週報用同一支後端計算（CORE-03）。總經理版型不用讀。
+export function useQuoteTodos(enabled) {
+  const [result, setResult] = useState(null)
+  useEffect(() => {
+    if (!enabled) return undefined
+    let current = true
+    const read = supabase
+      ? callReport(supabase, { action: 'quote_todos' })
+      : Promise.resolve({ ok: false, error: '尚未連上資料庫，請檢查設定。' })
+    read.catch(() => ({ ok: false, error: '網路連線中斷，請重新整理。' })).then((reply) => {
+      if (current) setResult(reply.ok ? { items: quoteItems(reply.data.rows) } : { items: [], error: reply.error })
+    })
+    return () => { current = false }
+  }, [enabled])
+  return { items: result?.items ?? [], error: result?.error ?? null, loading: enabled && !result }
 }

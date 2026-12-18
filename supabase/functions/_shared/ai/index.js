@@ -7,12 +7,15 @@
 //   cache：{ get(key), put(key, output) }；provider：{ model, ask({ prompt, schema, text }) }（見 gemini.js）
 // 失敗丟 AiError，kind：busy 太忙或額度用完（retryAfter 秒後再試）、config 金鑰或設定不對、
 //   temporary 暫時連不上、bad_output 回答的格式不對
+//   status（HTTP 代碼）、limit（429 時 'day' 或 'minute'，看不出來是 null）只給執行紀錄查原因用
 
 export class AiError extends Error {
-  constructor(kind, message, retryAfter = null) {
+  constructor(kind, message, retryAfter = null, { status = null, limit = null } = {}) {
     super(message)
     this.kind = kind
     this.retryAfter = retryAfter
+    this.status = status
+    this.limit = limit
   }
 }
 
