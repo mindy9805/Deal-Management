@@ -1,5 +1,5 @@
 // W02 進件匣（負責：Mindy）。步驟 2 里程碑 2-a、2-b：上傳、處理進度、處理結果、待指定歸戶、已略過、處理失敗
-// （INT-01～INT-06、INT-08、INT-11、TECH-03）。步驟 8：可疑信頁籤（SEC-01）與換窗口查證（SEC-03）。回信紀錄之後開放（EXT-01）。
+// （INT-01～INT-06、INT-08、INT-11、TECH-03）。步驟 8：可疑信頁籤（SEC-01）與換窗口查證（SEC-03）。步驟 9：收取回信與回信紀錄（EXT-01、INT-10）。
 // 2-d：加上到 W03 案件清單的入口，新案在那裡由業務主管指派（FUP-02）。
 import { useState } from 'react'
 import Button from '../components/Button.jsx'
@@ -12,15 +12,18 @@ import ContactDialog from '../features/intake/ContactDialog.jsx'
 import { useIntake } from '../features/intake/data.js'
 import { canDecide, canHandle, flagRows, flagStatus, reasonText, swapStatus } from '../features/intake/flags-view.js'
 import MaterialTable from '../features/intake/MaterialTable.jsx'
+import ReplyPanel from '../features/intake/ReplyPanel.jsx'
+import ReplyTable from '../features/intake/ReplyTable.jsx'
 import SuspiciousDialog from '../features/intake/SuspiciousDialog.jsx'
 import UploadPanel from '../features/intake/UploadPanel.jsx'
-import { batchProgress, caseCounts, caseText, dateText, isUnfinished, tabOf } from '../features/intake/view-core.js'
+import { batchProgress, caseCounts, caseText, dateText, intervalText, isUnfinished, replyRows, tabOf } from '../features/intake/view-core.js'
 import { Loading, Notice } from '../features/settings/ui.jsx'
+import { dateTime } from '../lib/format.js'
 import { pathOf } from '../lib/roles.js'
 import { useSession } from '../lib/session.js'
 
 function Inbox({ client, person, role }) {
-  const { rows, cases, error, loading, assign, handle, decide, busy, problem, summary, upload, resume, retry } = useIntake(client.code)
+  const { rows, cases, error, loading, assign, handle, decide, busy, problem, summary, upload, resume, retry, reply } = useIntake(client.code)
   const [tab, setTab] = useState('result')
   const [assigning, setAssigning] = useState(null) // 正在指定歸戶的那一份
   const [viewing, setViewing] = useState(null) // 正在看的可疑信
@@ -28,6 +31,18 @@ function Inbox({ client, person, role }) {
   if (loading) return <Loading />
   if (error) return <Notice kind="danger" label="讀取失敗">{error}</Notice>
 
+  const canFetch = ['sales', 'manager'].includes(role)
+  const replyPanel = (
+    <ReplyPanel
+      lastFetchedText={reply.lastFetchedAt ? dateTime(reply.lastFetchedAt) : null}
+      intervalText={intervalText(reply.intervalMinutes)}
+      busy={reply.fetching}
+      disabled={Boolean(busy) || !canFetch}
+      note={canFetch ? null : '由業務或業務主管收取'}
+      result={reply.result}
+      onFetch={reply.fetchMail}
+    />
+  )
   const of = (key) => rows.filter((m) => tabOf(m) === key)
   const tabs = {
     result: { caption: '處理結果', rows: rows.filter((m) => m.status !== 'failed'), empty: '還沒有素材，先從上面上傳' },
@@ -47,12 +62,12 @@ function Inbox({ client, person, role }) {
     { key: 'suspicious', label: `可疑信（${flagged.length}）` },
     count('skipped'),
     count('failed'),
-    { key: 'replies', label: '回信紀錄', disabled: true },
+    { key: 'replies', label: `回信紀錄（${reply.mails.length}）` },
   ].map((t) => ({ ...t, selected: t.key === tab }))
 
   return (
     <div className="app-stack">
-      <UploadPanel clientName={client.name} progress={batchProgress(rows)} busy={busy} unfinished={rows.filter(isUnfinished).length} onFiles={upload} onResume={resume} />
+      <UploadPanel clientName={client.name} progress={batchProgress(rows)} busy={busy} unfinished={rows.filter(isUnfinished).length} onFiles={upload} onResume={resume} replyPanel={replyPanel} />
       {problem && <Notice kind="warning" label="先停在這裡">{problem}</Notice>}
       {summary && (
         <Notice kind={summary.details.length ? 'info' : 'success'} label="上傳結果">
@@ -72,7 +87,8 @@ function Inbox({ client, person, role }) {
           <span className="app-sm app-muted">同一家客戶的不同寫法，先請業務主管在「設定」的「公司別名」補上，再按重新比對</span>
         </div>
       )}
-      {tab !== 'suspicious' && <MaterialTable {...tabs[tab]} all={rows} cases={cases} busy={busy} onRetry={retry} onAssign={setAssigning} />}
+      {tabs[tab] && <MaterialTable {...tabs[tab]} all={rows} cases={cases} busy={busy} onRetry={retry} onAssign={setAssigning} />}
+      {tab === 'replies' && (reply.error ? <Notice kind="danger" label="讀取失敗">{reply.error}</Notice> : <ReplyTable rows={replyRows(reply.mails, cases)} />)}
       {tab === 'suspicious' && (flagged.length === 0 ? <div className="cd-empty">沒有可疑信</div> : (
         <DataTable
           caption="可疑信"

@@ -1,6 +1,9 @@
 // PERM-02、TECH-02、TECH-03：讀資料用呼叫者的登入權杖和資料庫列級權限；管理金鑰只用在存版本和 AI 快取。
 import { configNameOf } from '../config-import/config-book.js'
 
+// 系統身分（步驟 9 R-11b）：當成讀取函式的 token 傳入時改用管理金鑰。是 Symbol，HTTP 進來的字串冒充不了
+export const SYSTEM = Symbol('system')
+
 export class RequirementDataError extends Error {
   constructor(status, data) {
     super(data?.message ?? '資料庫連線失敗')
@@ -14,9 +17,10 @@ export function createRequirementData({ url, anonKey, serviceKey, fetcher = fetc
   async function rest(path, { token, body, params, service = false, prefer, empty = false } = {}) {
     const endpoint = new URL('/rest/v1/' + path, url)
     if (params) endpoint.search = new URLSearchParams(params).toString()
-    const key = service ? serviceKey : anonKey
+    const admin = service || token === SYSTEM
+    const key = admin ? serviceKey : anonKey
     const headers = { apikey: key, 'Content-Type': 'application/json' }
-    if (!service) headers.Authorization = 'Bearer ' + token
+    if (!admin) headers.Authorization = 'Bearer ' + token
     else if (key.startsWith('eyJ')) headers.Authorization = 'Bearer ' + key
     if (prefer) headers.Prefer = prefer
     const response = await fetcher(endpoint, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -41,7 +45,7 @@ export function createRequirementData({ url, anonKey, serviceKey, fetcher = fetc
     whoami: (token) => rest('rpc/whoami', { token, body: {} }),
     readCase: (token, caseNo, clientCode) => one('cases', token, { select: 'id,client_code,case_no,owner_person_id,industry_config_id,status', client_code: 'eq.' + clientCode, case_no: 'eq.' + caseNo }),
     // 已歸戶（done）的素材；內文是步驟 2 解碼後的 content
-    readMaterials: (token, caseRow) => rest('materials', { token, params: { select: 'id,kind,file_name,material_date,sha256,content,suspicious', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, status: 'eq.done', order: 'id.asc' } }),
+    readMaterials: (token, caseRow) => rest('materials', { token, params: { select: 'id,kind,file_name,material_date,sha256,content,suspicious,inbound_mails(status)', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, status: 'eq.done', order: 'id.asc' } }),
     readConfig,
     // CALC-09（8-h R-2）：上一次試算與同名的生效版，判斷修好設定檔後要不要改用新版
     readLatestCalc: (token, caseRow) => one('calc_results', token, { select: 'status,error,industry_config_id', client_code: 'eq.' + caseRow.client_code, case_id: 'eq.' + caseRow.id, order: 'created_at.desc,id.desc' }),

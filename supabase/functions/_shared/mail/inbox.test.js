@@ -57,3 +57,21 @@ test('其他錯誤丟 gmail_read；信不見了（404）讀原始信也是', asy
   await assert.rejects(gmail.search('x'), (e) => e.code === 'gmail_read')
   await assert.rejects(gmail.raw('gone'), (e) => e.code === 'gmail_read')
 })
+
+test('搜尋結果超過一頁會接著翻（最多五頁）', async () => {
+  const { calls, gmail } = fake([['pageToken=p2', 200, { messages: [{ id: 'b', threadId: 't' }] }], ['/messages?', 200, { messages: [{ id: 'a', threadId: 't' }], nextPageToken: 'p2' }]])
+  assert.deepEqual((await gmail.search('q')).map((m) => m.id), ['a', 'b'])
+  assert.equal(calls.filter((c) => c.url.includes('/messages?')).length, 2)
+})
+
+test('原始信沒有收信時間：當成讀不到，不猜日期', async () => {
+  const { gmail } = fake([['/messages/m1?', 200, { id: 'm1', raw: b64url('x') }]])
+  await assert.rejects(gmail.raw('m1'), (e) => e.code === 'gmail_read')
+})
+
+test('讀信的存取權杖在一分鐘內沿用，不用每讀一次就換一次', async () => {
+  const { calls, gmail } = fake([['/messages?', 200, {}]])
+  await gmail.search('a')
+  await gmail.search('b')
+  assert.equal(calls.filter((c) => c.url.includes('oauth2')).length, 1)
+})

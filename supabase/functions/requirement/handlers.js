@@ -6,7 +6,7 @@
 // 版本、衝突、案件狀態、修改紀錄由資料庫函式一次寫完；同樣的素材、設定與手動值不產生新版本（NFR-01、INV-6）。
 import { createAi } from '../_shared/ai/index.js'
 import { shouldUpgrade } from '../calc/config-failure.js'
-import { RequirementDataError } from './data.js'
+import { RequirementDataError, SYSTEM } from './data.js'
 import { buildCase } from './extract.js'
 import { buildSchema } from './rules/config.js'
 import { judge } from './rules/lead.js'
@@ -102,7 +102,8 @@ async function build({ db, provider, fallback, sleep }, token, { who, caseRow })
     p_case_id: caseRow.id,
     p_requirement: payloadOf(config, req, conflictRows(req.conflicts)),
     p_input_hash: await inputHash({ materials, config, manual }),
-    p_expected_version_no: null,
+    // 系統整理（收回信）等 AI 的時候業務可能存了新版：版本不同就不蓋掉，下次收信再整理（REQ-11）
+    p_expected_version_no: token === SYSTEM ? (latest?.version_no ?? 0) : null,
     p_actor: who.person.id,
     p_login: null,
     p_changes: null,
@@ -134,7 +135,8 @@ async function save({ db }, token, { who, caseRow }, args) {
   const saved = await db.saveVersion({
     p_case_id: caseRow.id,
     p_requirement: payloadOf(config, req, carryConflicts(previous, r.applied, r.fields)),
-    p_input_hash: await inputHash({ materials, config, manual: manualOf(r.fields) }),
+    // 收下但還沒整理進需求單的回信不算在這一版的素材裡，之後整理才會產生新版（EXT-01、NFR-01）
+    p_input_hash: await inputHash({ materials: materials.filter((m) => !m.inbound_mails?.some((r) => r.status === 'saved')), config, manual: manualOf(r.fields) }),
     p_expected_version_no: args.version_no,
     p_actor: who.person.id,
     p_login: { user_id: loginUserId(token), email: who.login_email ?? null },
@@ -158,6 +160,18 @@ export async function handleRequirement(deps, token, args) {
     if (caseRow.owner_person_id !== who.person.id || !['sales', 'manager'].includes(who.role)) return problem(403, '只有這個案件的負責業務可以操作')
     const ctx = { who, caseRow }
     return args.action === 'build' ? await build(deps, token, ctx) : await save(deps, token, ctx, args)
+  } catch (error) {
+    return dataFailure(error)
+  }
+}
+
+// 步驟 9 R-11b（EXT-01）：收回信後由後端整理，沒有登入者，排程與按按鈕的人也不一定是負責業務。
+// 只給 reply-fetch 呼叫（前端的入口只收權杖字串，走不到這裡）。讀取用管理金鑰，每一次都帶案件的公司代碼（PERM-02）。
+// 版本不記操作人、不帶手動修改；資料庫函式照樣處理版本、衝突與案件狀態（REQ-11）
+export async function buildCaseAsSystem(deps, caseRow) {
+  if (!caseRow?.id || !caseRow.client_code) return problem(400, '案件資料不完整')
+  try {
+    return await build(deps, SYSTEM, { who: { person: { id: null } }, caseRow })
   } catch (error) {
     return dataFailure(error)
   }

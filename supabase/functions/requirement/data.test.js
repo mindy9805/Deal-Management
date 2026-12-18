@@ -2,7 +2,7 @@
 // 重點：讀資料一律用呼叫者的登入權杖（列級權限），管理金鑰只用在存版本和 AI 快取。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRequirementData, RequirementDataError } from './data.js'
+import { createRequirementData, RequirementDataError, SYSTEM } from './data.js'
 
 const ANON = 'anon-key-value'
 const SERVICE = 'service-key-value'
@@ -112,4 +112,19 @@ test('AI 快取：公司放進條件；沒有就回 null；寫入時同樣的鍵
   assert.deepEqual(calls[1].body, { ...key, client_code: 'RA', output: { candidates: [] } })
   const hit = make(() => ({ status: 200, data: [{ output: { candidates: [1] } }] }))
   assert.deepEqual(await hit.db.aiCache('RA').get(key), { candidates: [1] })
+})
+
+test('系統身分（收回信用）：用管理金鑰讀，仍然帶公司條件（PERM-02）', async () => {
+  const { calls, db } = make(() => ({ status: 200, data: [{ id: 'x', config_file: '示範', base_date: '2026-10-14' }] }))
+  await db.readMaterials(SYSTEM, CASE)
+  await db.readLatest(SYSTEM, CASE)
+  await db.readConfig(SYSTEM, CASE, null)
+  await db.readLatestCalc(SYSTEM, CASE)
+  await db.readActiveConfig(SYSTEM, CASE, '示範')
+  assert.ok(calls.length >= 6)
+  for (const c of calls) {
+    assert.equal(c.headers.apikey, SERVICE)
+    assert.ok(!JSON.stringify(c.headers).includes('Symbol'))
+    assert.ok(c.params.client_code === 'eq.RA' || (c.path === 'clients' && c.params.code === 'eq.RA'), c.path)
+  }
 })
