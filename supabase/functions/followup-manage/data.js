@@ -60,7 +60,8 @@ export function createFollowupData(options) {
     owner: (token, personId) => personId ? first(token, 'people', { id: `eq.${personId}`, select: 'id,name,email,active,system_role' }) : null,
     requirement: (token, caseId) => first(token, 'requirement_versions', { case_id: `eq.${caseId}`, select: requirementFields, order: 'version_no.desc' }),
     config: existing.readConfig,
-    conflicts: (token, versionId) => versionId ? rows(token, 'conflicts', { select: 'field_code,resolved_at', requirement_version_id: `eq.${versionId}`, order: 'field_code.asc,id.asc' }) : [],
+    // FUP-01、REQ-13：只比對採用來源，讓信件排除確實由有爭議的合計拆出的約值。
+    conflicts: (token, versionId) => versionId ? rows(token, 'conflicts', { select: 'field_code,resolved_at,adopted', requirement_version_id: `eq.${versionId}`, order: 'field_code.asc,id.asc' }) : [],
     hasSuspicious: async (token, caseId) => Boolean(await first(token, 'materials', { case_id: `eq.${caseId}`, suspicious: 'eq.true', select: 'id' })),
     calcReady: (token, caseId) => rest('rpc/calc_ready', { token, body: { p_case_id: caseId } }),
     rounds: (token, caseId) => all(token, 'followups', { case_id: `eq.${caseId}`, select: followupFields, order: 'seq.desc,id.desc' }),

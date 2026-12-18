@@ -60,7 +60,7 @@ export async function loadTodo(store, token, who, baseDate) {
       if (status === 'overdue' || status === 'due_today') {
         add(status, {
           sent_on: last.sent_on, due_date: due, missing: labels, page: 'w05',
-          note: status === 'overdue' ? vacationMessage(c.note) : null,
+          note: status === 'overdue' ? vacationMessage(c.note, baseDate) : null,
           can_remind: status === 'overdue' && last.kind !== 'overdue',
         })
       } else if (status === 'due_unknown') {

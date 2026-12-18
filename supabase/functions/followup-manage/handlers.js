@@ -64,7 +64,7 @@ function viewOf(c, ready) {
     can_recover: Boolean(canEdit && currentLog?.status === 'sent'),
     waiting_on_send: Boolean(currentLog?.status === 'sending' || (!currentLog && claimActive)),
     saved_draft: draft?.body?.text ? { subject: draft.subject, text: draft.body.text, selected: draft.body.selected } : null,
-    last_id: last?.id ?? null, vacation: tracking.status === 'overdue' ? vacationMessage(caseRow.note) : null,
+    last_id: last?.id ?? null, vacation: tracking.status === 'overdue' ? vacationMessage(caseRow.note, settings.base_date) : null,
     tracking: tracking.status,
     history: c.rounds.map((row) => ({
       id: row.id, seq: row.seq, kind: row.kind, status: row.id === last?.id ? tracking.status : row.status,
@@ -114,12 +114,14 @@ async function prepareOrSend(store, token, ownerId, c, args, mail) {
   const mode = resolveMode({ configured: c.configured, suspicious: c.suspicious, contactChange: c.contactChange, overdue, selected: letter.selected })
   const revision = await fingerprint([draft.id, checked.subject, checked.text, checked.to, checked.cc, c.requirement?.id,
     c.settings.base_date, c.due, c.days, c.settings.test_mailbox, mode])
+  // FLOW-03：業務勾選過衝突時仍須先看信，即使另一個操作已讓該衝突失效。
+  const previewMode = selected.length ? 'preview' : mode
   const preview = {
     draft_id: draft.id, revision, selected: letter.selected, kind, subject: checked.subject, text: checked.text,
-    to: checked.to ?? [], cc: checked.cc ?? [], due_date: c.due, mode,
+    to: checked.to ?? [], cc: checked.cc ?? [], due_date: c.due, mode: previewMode,
     ready: Boolean(checked.ok && c.due), problems: [...(checked.problems?.map((item) => item.message) ?? (checked.message ? [checked.message] : [])), ...(!c.due ? [noDate] : [])],
   }
-  const directly = args.action === 'begin' && mode === 'auto'
+  const directly = args.action === 'begin' && preview.mode === 'auto'
   if (args.action === 'save') {
     if (!preview.text) return fail(409, checked.message ?? '目前無法儲存草稿。')
     const saved = await store.saveDraft({
