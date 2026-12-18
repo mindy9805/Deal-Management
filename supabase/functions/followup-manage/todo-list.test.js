@@ -96,3 +96,14 @@ test('設定檔錯誤列在匯入者（業務主管）的今日待辦，業務�
   assert.deepEqual((await ask('manager', 'm2')).config_failures, [])
   assert.deepEqual((await ask('sales', 'p1')).config_failures, [])
 })
+
+test('SEC-03：換窗口還沒查證的案件，電話補件那一列不顯示需求單的電話', async () => {
+  const data = {
+    cases: [make('T-2', { contact_email: null, contact_name: '某窗口' })],
+    requirements: [{ id: 'r2', case_id: 'T-2', version_no: 1, status: 'confirmed', lead_status: 'missing', contact_phone: '02-0000-0000', missing: [{ name: '預算' }] }],
+  }
+  assert.equal((await load(data)).items[0].note, '某窗口 02-0000-0000')
+  const hidden = (await load({ ...data, swaps: [{ case_id: 'T-2' }] })).items[0].note
+  assert.ok(!hidden.includes('02-0000-0000'))
+  assert.match(hidden, /換窗口待查證/)
+})

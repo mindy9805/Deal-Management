@@ -86,6 +86,12 @@ select throws_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'changed
 select throws_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'changed', 'new@client.example.test', null, now(), '  ') $$, '22023', null, '沒填查證結果');
 select throws_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'changed', 'typed@evil.example.test', null, now(), '王先生確認') $$, '22023', null, '只能選信裡偵測到的信箱');
 select throws_ok($$ select public.decide_contact_change(pg_temp.mid(4), 'changed', 'a@other.example.test', null, now(), '確認') $$, '22023', null, '沒有原電話不能確認換窗口');
+select pg_temp.login('sa-m1@example.test');
+select throws_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'kept', null, null, now(), '確認') $$, '42501', null, '業務主管看得到但不能查證（PERM-03）');
+select pg_temp.login('sb-s1@example.test');
+select throws_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'kept', null, null, now(), '確認') $$, '42501', null, '別家公司不能查證（SEC-04）');
+select is((select count(*) from public.materials where id = pg_temp.mid(3)), 0::bigint, '別家公司讀不到換窗口信（PERM-02）');
+select pg_temp.login('sa-s1@example.test');
 select lives_ok($$ select public.decide_contact_change(pg_temp.mid(4), 'kept', null, null, now(), '無法查證，不換') $$, '沒有原電話仍可以記「不換」');
 select lives_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'changed', 'new@client.example.test', '李測試', '2026-10-14 10:00+08', '打原電話向王先生確認') $$, '負責業務確認換窗口');
 select throws_ok($$ select public.decide_contact_change(pg_temp.mid(3), 'kept', null, null, now(), '改口') $$, '22023', null, '查證過的不能再改');

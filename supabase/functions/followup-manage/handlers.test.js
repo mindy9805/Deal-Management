@@ -11,7 +11,7 @@ import { shiftDay } from './workdays.js'
 
 const defaultFields = [{ code: 'date', name: '預計開工日' }, { code: 'budget', name: '預算' }]
 
-function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields }, gmailError = null } = {}) {
+function setup({ mode = 'preview', flagged = false, noContact = false, previous = null, baseDate = '2026-10-14', conflicts = [], content = { fields: defaultFields }, gmailError = null, swapPending = false } = {}) {
   const caseRow = { id: 'case', case_no: 'T1-001', client_code: 'T1', contact_name: '林測試', contact_email: noContact ? null : 'window@client.example.test', status: '待補資料' }
   const owner = { id: 'owner', name: '測試業務', active: true, email: 't1-sales@example.test' }
   caseRow.owner_person_id = owner.id
@@ -34,6 +34,7 @@ function setup({ mode = 'preview', flagged = false, noContact = false, previous 
     rounds: async () => [...drafts].reverse(),
     mode: async () => mode,
     hasSuspicious: async () => flagged,
+    pendingSwap: async () => swapPending,
     config: async () => cfg,
     conflicts: async () => conflicts,
     calendar: async () => ({ official: allDays, custom: new Set() }),
@@ -300,4 +301,34 @@ test('FUP-08：Gmail 拒收時只試一次、不自動重寄；這封不算已�
   assert.equal(view.tracking, null, '沒有寄出的那一輪，不算等待回覆或逾期')
   assert.equal(view.history[0].sent_on, undefined)
   assert.equal(attempts.length, 1, '看畫面不會觸發重寄')
+})
+
+test('SEC-03、FLOW-03：換窗口還沒查證，自動寄出也改成預覽、收件人不變、不給需求單的電話', async () => {
+  const system = setup({ mode: 'auto', swapPending: true })
+  system.version.field_values = { contact_phone: { value: '0900-000-000' } }
+  const { preview } = (await system.run('begin')).body
+  assert.equal(preview.mode, 'preview')
+  assert.equal(system.attempts.length, 0, '沒有按寄出就不寄')
+  assert.equal(system.caseRow.contact_email, 'window@client.example.test')
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.swap_pending, view.contact_change, view.phone, view.contact_email], [true, true, null, 'window@client.example.test'])
+})
+
+test('SEC-03：沒有待查證的換窗口時，電話照常顯示', async () => {
+  const system = setup()
+  system.version.field_values = { contact_phone: { value: '0900-000-000' } }
+  const { view } = (await system.run('view')).body
+  assert.deepEqual([view.swap_pending, view.phone], [false, '0900-000-000'])
+})
+
+test('SEC-03：只查「還沒查證」的換窗口（W05 與 W01 兩邊）', async () => {
+  const urls = []
+  const db = createFollowupData({ url: 'http://db.example.test', anonKey: 'a', serviceKey: 's', fetcher: async (u) => { urls.push(u); return { ok: true, status: 200, json: async () => [] } } })
+  assert.equal(await db.pendingSwap('t', 'case-1'), false)
+  await db.todo('t', { code: 'T1' }, 'sales')
+  const asked = urls.filter((u) => u.pathname.endsWith('/materials') && u.searchParams.has('contact_change'))
+  assert.equal(asked.length, 2)
+  for (const u of asked) assert.deepEqual([u.searchParams.get('contact_change'), u.searchParams.get('contact_decision')], ['not.is.null', 'is.null'])
+  assert.equal(asked[0].searchParams.get('case_id'), 'eq.case-1')
+  assert.equal(asked[1].searchParams.get('client_code'), 'eq.T1')
 })

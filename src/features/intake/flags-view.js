@@ -13,14 +13,43 @@ export const reasonText = (type) => REASONS[type] ?? type
 
 export const flagRows = (rows) => rows.filter((m) => m.suspicious || m.contact_change)
 
-export function flagStatus(m) {
-  if (m.suspicious && m.suspicious_handled_at) return { kind: 'success', text: `已處理：${m.handled_by?.name ?? '業務'} ${dateTime(m.suspicious_handled_at)}` }
+const by = (name, at) => [name ?? '業務', at ? dateTime(at) : ''].filter(Boolean).join(' ')
+
+// 換窗口那一半的狀態（SEC-03）；這封信沒有換窗口要求時回 null
+export function swapStatus(m) {
+  if (!m.contact_change) return null
+  if (m.contact_decision === 'changed') return { kind: 'success', text: `已確認換窗口：${by(m.decided_by?.name, m.contact_decided_at)}` }
+  if (m.contact_decision === 'kept') return { kind: 'info', text: `查證後不換：${by(m.decided_by?.name, m.contact_decided_at)}` }
   if (!m.case_id) return { kind: 'warning', text: '先指定歸戶' }
-  if (m.suspicious) return { kind: 'danger', text: '待處理' }
   return { kind: 'warning', text: '換窗口待查證' }
 }
 
-export function canHandle(m, cases, personId, role) {
-  if (!m.suspicious || m.suspicious_handled_at || !['sales', 'manager'].includes(role)) return false
-  return Boolean(personId) && cases.some((c) => c.id === m.case_id && c.owner_person_id === personId)
+export function flagStatus(m) {
+  if (!m.suspicious) return swapStatus(m)
+  if (m.suspicious_handled_at) return { kind: 'success', text: `已處理：${by(m.handled_by?.name, m.suspicious_handled_at)}` }
+  if (!m.case_id) return { kind: 'warning', text: '先指定歸戶' }
+  return { kind: 'danger', text: '待處理' }
+}
+
+// 只有這個案件的負責業務能按；畫面只決定要不要給按鈕，資料庫會再檢查一次（PERM-03）
+const owns = (m, cases, personId, role) => ['sales', 'manager'].includes(role) && Boolean(personId) && cases.some((c) => c.id === m.case_id && c.owner_person_id === personId)
+
+export const canHandle = (m, cases, personId, role) => Boolean(m.suspicious) && !m.suspicious_handled_at && owns(m, cases, personId, role)
+
+export const canDecide = (m, cases, personId, role) => Boolean(m.contact_change) && !m.contact_decision && owns(m, cases, personId, role)
+
+// 可以選的新信箱：程式從信裡抓到的，扣掉目前的窗口信箱（SEC-03）
+export function newAddressChoices(m, caseRow) {
+  const current = String(caseRow?.contact_email ?? '').toLowerCase()
+  return (m.contact_change?.emails ?? []).filter((email) => email.toLowerCase() !== current)
+}
+
+// 按下「確認換窗口」（changed）或「不換」（kept）前要齊的東西；齊了回 null（SEC-03）
+export function decisionProblem({ decision, email, checkedAt, result, phone }) {
+  if (!checkedAt) return '請填查證時間'
+  if (!String(result ?? '').trim()) return '請填查證結果'
+  if (decision !== 'changed') return null
+  if (!phone) return '找不到原窗口的電話，請先到需求單補上'
+  if (!email) return '請選新的信箱'
+  return null
 }

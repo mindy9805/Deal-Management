@@ -5,8 +5,8 @@ import { supabase } from '../../lib/supabase.js'
 import { readableError, useRows } from '../settings/data.js'
 import { isUnfinished, nextStep, uploadSummary } from './view-core.js'
 
-const COLUMNS = 'id,batch_id,file_name,storage_path,kind,material_date,material_time,status,error,identity,uploaded_at,author:content->>author,forwarded_by:content->forwarded_by,missing_original:content->missing_original,skip_reason,duplicate_of,case_id,assign_status,assign_reason,assigned_by:people!materials_assigned_by_person_id_fkey(name),screened_at,screen_error,suspicious,suspicious_reasons,suspicious_handled_at,suspicious_handled_memo,contact_change,handled_by:people!materials_suspicious_handled_by_person_id_fkey(name)'
-const CASES = 'id,case_no,customer_name,contact_name,status,is_imported,owner_person_id'
+const COLUMNS = 'id,batch_id,file_name,storage_path,kind,material_date,material_time,status,error,identity,uploaded_at,author:content->>author,forwarded_by:content->forwarded_by,missing_original:content->missing_original,skip_reason,duplicate_of,case_id,assign_status,assign_reason,assigned_by:people!materials_assigned_by_person_id_fkey(name),screened_at,screen_error,suspicious,suspicious_reasons,suspicious_handled_at,suspicious_handled_memo,contact_change,contact_decision,contact_method,contact_checked_at,contact_result,contact_decided_at,decided_by:people!materials_contact_decided_by_person_id_fkey(name),handled_by:people!materials_suspicious_handled_by_person_id_fkey(name)'
+const CASES = 'id,case_no,customer_name,contact_name,contact_email,status,is_imported,owner_person_id'
 
 async function call(clientCode, action, body, headers = {}) {
   const { data, error } = await supabase.functions.invoke('material-import', { body, headers: { 'x-action': action, 'x-client-code': clientCode, ...headers } })
@@ -123,5 +123,15 @@ export function useIntake(clientCode) {
     reload()
   }
 
-  return { rows, cases: cases.rows, error: list.error ?? cases.error, loading: list.loading || cases.loading, assign, handle, busy, problem, summary, upload, resume, retry }
+  // 換窗口查證（SEC-03）：資料庫檢查身分、原電話與選的信箱，寫查證紀錄
+  const decide = async (id, { decision, email, name, checkedAt, result }) => {
+    const { error } = await supabase.rpc('decide_contact_change', {
+      p_material_id: id, p_decision: decision, p_new_email: decision === 'changed' ? email : null,
+      p_new_name: decision === 'changed' ? name : null, p_checked_at: checkedAt, p_result: result,
+    })
+    if (error) throw new Error(readableError(error))
+    reload()
+  }
+
+  return { rows, cases: cases.rows, error: list.error ?? cases.error, loading: list.loading || cases.loading, assign, handle, decide, busy, problem, summary, upload, resume, retry }
 }

@@ -2,7 +2,7 @@
 // 規則：SEC-01、SEC-03、PERM-03。只用虛構資料。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canHandle, flagRows, flagStatus, reasonText } from './flags-view.js'
+import { canDecide, canHandle, decisionProblem, flagRows, flagStatus, newAddressChoices, reasonText, swapStatus } from './flags-view.js'
 import { isUnfinished } from './view-core.js'
 
 const row = (o) => ({ id: 'm1', kind: 'email', status: 'done', assign_status: 'auto', case_id: 'c1', storage_path: 'x', screened_at: '2026-10-14T00:00:00Z', suspicious: true, contact_change: null, suspicious_handled_at: null, ...o })
@@ -46,4 +46,43 @@ test('還沒做可疑檢查的客戶來信算沒做完，打開進件匣會補�
   assert.equal(isUnfinished(row({ ...old, status: 'skipped', skip_reason: 'newsletter' })), false)
   assert.equal(isUnfinished(row({ ...old, kind: 'note' })), false)
   assert.equal(isUnfinished(row({ ...old, status: 'failed' })), false)
+})
+
+const swap = { quote: 'q', emails: ['new@x.example.test', 'old@x.example.test'] }
+
+test('換窗口的狀態：待查證、已確認、不換（SEC-03）', () => {
+  assert.equal(swapStatus(row()), null)
+  assert.deepEqual(swapStatus(row({ contact_change: swap })), { kind: 'warning', text: '換窗口待查證' })
+  assert.deepEqual(swapStatus(row({ contact_change: swap, case_id: null })), { kind: 'warning', text: '先指定歸戶' })
+  const changed = swapStatus(row({ contact_change: swap, contact_decision: 'changed', contact_decided_at: '2026-12-18T03:05:00Z', decided_by: { name: '業務甲' } }))
+  assert.equal(changed.kind, 'success')
+  assert.match(changed.text, /^已確認換窗口：業務甲/)
+  assert.match(swapStatus(row({ contact_change: swap, contact_decision: 'kept' })).text, /^查證後不換/)
+  assert.match(flagStatus(row({ suspicious: false, contact_change: swap, contact_decision: 'kept' })).text, /^查證後不換/)
+})
+
+test('只有這個案件的負責業務能查證換窗口，查過不能再查（PERM-03）', () => {
+  const m = row({ contact_change: swap })
+  assert.equal(canDecide(m, cases, 'p1', 'sales'), true)
+  assert.equal(canDecide(m, cases, 'p2', 'manager'), false)
+  assert.equal(canDecide(m, cases, 'p1', 'gm'), false)
+  assert.equal(canDecide(row({ contact_change: swap, case_id: null }), cases, 'p1', 'sales'), false)
+  assert.equal(canDecide(row({ contact_change: swap, contact_decision: 'kept' }), cases, 'p1', 'sales'), false)
+  assert.equal(canDecide(row(), cases, 'p1', 'sales'), false)
+})
+
+test('可選的新信箱：信裡抓到的、扣掉目前的窗口信箱（不分大小寫）', () => {
+  assert.deepEqual(newAddressChoices(row({ contact_change: swap }), { contact_email: 'OLD@x.example.test' }), ['new@x.example.test'])
+  assert.deepEqual(newAddressChoices(row({ contact_change: swap }), { contact_email: null }), swap.emails)
+  assert.deepEqual(newAddressChoices(row(), { contact_email: null }), [])
+})
+
+test('按確認前要有查證時間、結果、原電話和選好的信箱；不換不需要原電話（SEC-03）', () => {
+  const ok = { decision: 'changed', email: 'new@x.example.test', checkedAt: '2026-10-14T10:00', result: '王先生確認', phone: '0900-000-000' }
+  assert.equal(decisionProblem(ok), null)
+  assert.match(decisionProblem({ ...ok, checkedAt: '' }), /查證時間/)
+  assert.match(decisionProblem({ ...ok, result: '  ' }), /查證結果/)
+  assert.match(decisionProblem({ ...ok, email: '' }), /新的信箱/)
+  assert.match(decisionProblem({ ...ok, phone: null }), /原窗口的電話/)
+  assert.equal(decisionProblem({ ...ok, decision: 'kept', email: '', phone: null }), null)
 })

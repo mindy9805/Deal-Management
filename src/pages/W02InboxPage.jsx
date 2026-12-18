@@ -1,5 +1,5 @@
 // W02 進件匣（負責：Mindy）。步驟 2 里程碑 2-a、2-b：上傳、處理進度、處理結果、待指定歸戶、已略過、處理失敗
-// （INT-01～INT-06、INT-08、INT-11、TECH-03）。步驟 8：可疑信頁籤（SEC-01）。回信紀錄之後開放（EXT-01）。
+// （INT-01～INT-06、INT-08、INT-11、TECH-03）。步驟 8：可疑信頁籤（SEC-01）與換窗口查證（SEC-03）。回信紀錄之後開放（EXT-01）。
 // 2-d：加上到 W03 案件清單的入口，新案在那裡由業務主管指派（FUP-02）。
 import { useState } from 'react'
 import Button from '../components/Button.jsx'
@@ -8,8 +8,9 @@ import PageFrame from '../components/PageFrame.jsx'
 import { StatusTag } from '../components/StatusTag.jsx'
 import Tabs from '../components/Tabs.jsx'
 import AssignDialog from '../features/intake/AssignDialog.jsx'
+import ContactDialog from '../features/intake/ContactDialog.jsx'
 import { useIntake } from '../features/intake/data.js'
-import { canHandle, flagRows, flagStatus, reasonText } from '../features/intake/flags-view.js'
+import { canDecide, canHandle, flagRows, flagStatus, reasonText, swapStatus } from '../features/intake/flags-view.js'
 import MaterialTable from '../features/intake/MaterialTable.jsx'
 import SuspiciousDialog from '../features/intake/SuspiciousDialog.jsx'
 import UploadPanel from '../features/intake/UploadPanel.jsx'
@@ -19,10 +20,11 @@ import { pathOf } from '../lib/roles.js'
 import { useSession } from '../lib/session.js'
 
 function Inbox({ client, person, role }) {
-  const { rows, cases, error, loading, assign, handle, busy, problem, summary, upload, resume, retry } = useIntake(client.code)
+  const { rows, cases, error, loading, assign, handle, decide, busy, problem, summary, upload, resume, retry } = useIntake(client.code)
   const [tab, setTab] = useState('result')
   const [assigning, setAssigning] = useState(null) // 正在指定歸戶的那一份
   const [viewing, setViewing] = useState(null) // 正在看的可疑信
+  const [swapping, setSwapping] = useState(null) // 正在查證換窗口的那一封
   if (loading) return <Loading />
   if (error) return <Notice kind="danger" label="讀取失敗">{error}</Notice>
 
@@ -37,6 +39,8 @@ function Inbox({ client, person, role }) {
   const target = rows.find((m) => m.id === assigning)
   const flagged = flagRows(rows)
   const seen = flagged.find((m) => m.id === viewing)
+  const swap = flagged.find((m) => m.id === swapping)
+  const swapCase = cases.find((c) => c.id === swap?.case_id)
   const items = [
     count('result'),
     count('assign'),
@@ -82,13 +86,16 @@ function Inbox({ client, person, role }) {
               (m.suspicious_reasons ?? []).map((r) => reasonText(r.type)).filter((t, i, all) => all.indexOf(t) === i).join('、'),
               <span key="s" className="app-tagcell">
                 <StatusTag kind={flagStatus(m).kind}>{flagStatus(m).text}</StatusTag>
+                {m.suspicious && m.contact_change && <StatusTag kind={swapStatus(m).kind}>{swapStatus(m).text}</StatusTag>}
                 <Button kind="text" onClick={() => setViewing(m.id)}>查看</Button>
+                {m.contact_change && m.case_id && <Button kind="text" onClick={() => setSwapping(m.id)}>換窗口查證</Button>}
               </span>,
             ],
           }))}
         />
       ))}
       {seen && <SuspiciousDialog key={seen.id} material={seen} caseLabel={caseText(seen, cases)} canHandle={canHandle(seen, cases, person?.id, role)} onHandle={handle} onClose={() => setViewing(null)} />}
+      {swap && swapCase && <ContactDialog key={swap.id} material={swap} caseRow={swapCase} caseLabel={caseText(swap, cases)} canDecide={canDecide(swap, cases, person?.id, role)} onDecide={decide} onClose={() => setSwapping(null)} />}
       {target && <AssignDialog key={target.id} material={target} cases={cases} onAssign={assign} onClose={() => setAssigning(null)} />}
     </div>
   )
