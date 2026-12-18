@@ -251,3 +251,36 @@ test('429（額度用完）：後面的素材不再問', async () => {
   assert.equal(r.ok, false)
   assert.equal(s.calls.length, 1)
 })
+
+// ── 客戶回信（步驟 9 R-7、R-8；EXT-01、CORE-03、NFR-01） ──
+const reply = { id: 'r1', kind: 'email', file_name: '客戶回信', date: '2026-10-14', content: {
+  text: '1. 預算五萬元', subject: 'Re: T1-2610-001 想再跟您確認幾件事', from: { name: '測試信箱', email: 'box@test.example' },
+  reply: { seq: 1, subject: 'T1-2610-001 想再跟您確認幾件事', body: '1. 預算大約多少？您先前說約三十束。' },
+} }
+
+test('回信：提示詞附上我們寄出的追問信，素材文字不含寄件人那一行', () => {
+  const q = question(FICTION, reply)
+  assert.ok(q.prompt.includes('您先前說約三十束'), '追問信要讓 AI 看得懂編號回答')
+  assert.ok(!q.text.includes('您先前說約三十束'), '追問信不能放進素材文字，否則會被抄進需求單')
+  assert.ok(!q.text.includes('box@test.example') && !q.text.includes('寄件人'), '寄件人不是客戶講的內容')
+  assert.ok(q.text.includes('1. 預算五萬元') && q.text.includes('想再跟您確認幾件事'))
+})
+
+test('不是回信的素材：提示詞和素材文字和以前一樣（舊的快取照用）', () => {
+  const q = question(FICTION, mail)
+  assert.ok(!q.prompt.includes('追問信'))
+  assert.equal(q.text, materialText(mail))
+  assert.ok(q.text.includes('寄件人：陳小姐 <chen@shop.example>'))
+})
+
+test('回信：抄自追問信的句子和值等於寄件人信箱的都丟掉', async () => {
+  const s = setup([say(
+    cand({ field_code: 'money', excerpt: '預算五萬元', value_text: '五萬元' }),
+    cand({ field_code: 'stems_b', excerpt: '您先前說約三十束', value_text: '三十束' }),
+    cand({ field_code: 'boss', excerpt: 'box@test.example', value_text: 'box@test.example' }),
+  )])
+  const material = { ...reply, content: { ...reply.content, text: '1. 預算五萬元\n聯絡 box@test.example' } }
+  const r = await extractMaterial({ ai: s.ai, clientCode: 'T1', content: FICTION, material })
+  assert.deepEqual(r.candidates.map((c) => c.field_code), ['money'])
+  assert.deepEqual(r.rejected.map((x) => x.reason), ['excerpt_not_found', 'own_sender'])
+})

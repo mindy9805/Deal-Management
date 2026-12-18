@@ -45,8 +45,25 @@ export const SCHEMA = {
 export function materialText(material) {
   const c = material.content || {}
   if (material.kind !== 'email') return c.text ?? ''
+  // 客戶回信（步驟 9 R-8）：不給寄件人那一行。教學模式下寄件人是測試信箱，給了會蓋掉客戶窗口信箱
+  if (c.reply) return [`主旨：${c.subject ?? ''}`, '', c.text ?? ''].join('\n')
   const from = c.from ? `${c.from.name ?? ''} <${c.from.email ?? ''}>`.trim() : ''
   return [`主旨：${c.subject ?? ''}`, `寄件人：${from}`, '', c.text ?? ''].join('\n')
+}
+
+// EXT-01、CORE-03（步驟 9 R-7、R-8）：回信才多這一段。用收信當下抄下來的追問信，之後重跑內容不變（NFR-01）。
+// 追問信只放在指示裡、不放進素材文字：原句檢查只比對回信，抄自追問信的會被丟掉
+function replyLines(reply) {
+  if (!reply) return []
+  return [
+    '',
+    '這一份素材是客戶回覆我們追問信的回信。下面是我們寄出的那封追問信，只用來看懂客戶的編號或簡短回答指的是哪一題。',
+    '它不是素材：不要抄它裡面的句子，也不要把它問的內容或暫定值當成客戶講的；excerpt 只能抄回信。',
+    '<<<追問信',
+    reply.subject ?? '',
+    reply.body ?? '',
+    '追問信>>>',
+  ]
 }
 
 // 給 AI 的指示：欄位清單來自設定檔。說明欄的補值寫法是程式的事，不給 AI（設計 R-1）
@@ -84,6 +101,7 @@ export function question(content, material) {
     '需求欄位（代碼｜名稱｜型別｜單位｜選項）：',
     ...fieldLines,
     ...(groupLines.length ? ['', '合計組：', ...groupLines] : []),
+    ...replyLines(material.content?.reply),
   ].join('\n')
   return { prompt, text: materialText(material) }
 }
@@ -118,6 +136,9 @@ export function cleanCandidates(output, text, content, material) {
     if (!c.excerpt?.trim() && !c.value_text?.trim()) return reject(rejected, material, i, code, 'empty')
     if (!def && !group) return reject(rejected, material, i, code, 'unknown_field')
     if (!c.excerpt || !text.includes(c.excerpt)) return reject(rejected, material, i, code, 'excerpt_not_found')
+    // 步驟 9 R-8：回信裡出現回信人自己的信箱，不當成要回填的值（客戶窗口信箱只在寄出追問信前就確定）
+    const sender = material.content?.reply ? material.content.from?.email?.toLowerCase() : null
+    if (sender && (c.value_text ?? '').toLowerCase().includes(sender)) return reject(rejected, material, i, code, 'own_sender')
     const sameAs = c.same_as || null
     if (sameAs && (sameAs === code || !schema.byCode.has(sameAs) || group)) return reject(rejected, material, i, code, 'bad_same_as')
     let choice = null
