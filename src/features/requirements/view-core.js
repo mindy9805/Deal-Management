@@ -199,7 +199,11 @@ function historyText(a, defs) {
   if (a.action === 'followup_reply_recorded') return `登記客戶回覆（回覆日 ${a.to_value ?? '未填'}）`
   if (a.action === 'followup_phone_recorded') return `電話補件通話紀錄：${a.detail?.note ?? '（空）'}`
   if (a.entity === 'cases' && a.action === 'create') return '建立案件'
-  if (a.entity === 'cases' && a.action === 'status') return `案件狀態：${a.from_value ?? '（空）'} → ${a.to_value ?? '（空）'}`
+  if (a.entity === 'cases' && a.action === 'stage') return `階段：${a.from_value ?? '（空）'} → ${a.to_value ?? '（空）'}` // STG-01
+  if (a.entity === 'cases' && a.action === 'status') {
+    const reason = a.to_value === '未成交結案' ? a.detail?.close_reason : null // STG-02：結案時記下的原因
+    return `案件狀態：${a.from_value ?? '（空）'} → ${a.to_value ?? '（空）'}${reason ? `（原因：${reason}）` : ''}`
+  }
   return `${a.entity}／${a.action}` // 不認得的紀錄照實寫，不丟掉
 }
 
