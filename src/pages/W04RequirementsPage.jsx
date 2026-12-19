@@ -169,6 +169,8 @@ function W04Screen({ caseNo }) {
               ) : (
                 view.readOnlyReason && <p className="app-muted">{view.readOnlyReason}</p>
               )}
+              {/* STG-02：任何階段都能結案，還沒整理需求單的案件也要能結（權限照樣由 StageMarks 與後端判斷） */}
+              <StageMarks caseNo={view.case.case_no} showHistory={false} onChanged={reload} />
             </div>
           )}
 

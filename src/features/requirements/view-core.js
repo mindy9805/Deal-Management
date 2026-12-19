@@ -5,6 +5,7 @@
 // 純 JavaScript，沒有畫面，node --test 可以直接測；畫面在 FieldTable.jsx 等檔案。
 import { dateShort, dateTime, money } from '../../lib/format.js'
 import { can } from '../../lib/roles.js'
+import { QUOTE_STATUS } from '../quote/w07-view.js'
 
 export const KIND_TEXT = { email: '信件', recording: '錄音', note: '筆記' }
 
@@ -204,6 +205,10 @@ function historyText(a, defs) {
     const reason = a.to_value === '未成交結案' ? a.detail?.close_reason : null // STG-02：結案時記下的原因
     return `案件狀態：${a.from_value ?? '（空）'} → ${a.to_value ?? '（空）'}${reason ? `（原因：${reason}）` : ''}`
   }
+  // STG-03、APV-05：報價單的建立與狀態變更（送核、核准、退回、寄出、改價取代）
+  const quoteStatus = (v) => QUOTE_STATUS[v]?.label ?? v ?? '（空）'
+  if (a.entity === 'quotes' && a.action === 'create') return `建立報價單（${quoteStatus(a.to_value)}）`
+  if (a.entity === 'quotes' && a.action === 'status') return `報價單狀態：${quoteStatus(a.from_value)} → ${quoteStatus(a.to_value)}`
   return `${a.entity}／${a.action}` // 不認得的紀錄照實寫，不丟掉
 }
 
