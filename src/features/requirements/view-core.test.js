@@ -281,6 +281,18 @@ test('buildHistory：階段標記與結案（未成交）也寫成白話，結�
   assert.equal(rows[1].text, '階段：提案 → 範圍確認')
 })
 
+test('buildHistory：報價單的建立與狀態變更也寫成白話，狀態用 W07 同一份中文（STG-03、APV-05）', () => {
+  const audit = [
+    { id: 1, entity: 'quotes', action: 'create', from_value: null, to_value: 'draft', detail: null, acting_person_id: null, login_email: null, at: '2026-10-12T00:00:00+00:00' },
+    { id: 2, entity: 'quotes', action: 'status', from_value: 'submitted', to_value: 'approved', detail: null, acting_person_id: 'p-sales', login_email: 'a@example.test', at: '2026-10-13T00:00:00+00:00' },
+    { id: 3, entity: 'quotes', action: 'status', from_value: 'approved', to_value: 'mystery', detail: null, acting_person_id: 'p-sales', login_email: 'a@example.test', at: '2026-10-14T00:00:00+00:00' },
+  ]
+  const rows = buildHistory(audit, people, defs)
+  assert.equal(rows[0].text, '報價單狀態：已核准 → mystery') // 不認得的狀態照實寫
+  assert.equal(rows[1].text, '報價單狀態：送核中 → 已核准')
+  assert.equal(rows[2].text, '建立報價單（草稿）')
+})
+
 // ---------- 確認與鎖（REQ-11、FLOW-03）----------
 
 test('lockText：試算鎖住的原因逐項說白話，沒有原因時說已解鎖（REQ-11、REQ-14、INV-3）', () => {

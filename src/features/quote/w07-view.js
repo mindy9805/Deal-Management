@@ -5,7 +5,8 @@
 // 真正的檢查都在後端（quote-doc 與資料庫函式），這裡停用按鈕是避免業務按了才被擋。
 import { LEVEL_LABEL } from '../calc/w06-view.js'
 
-const STATUS = {
+// W04 的異動紀錄也用這份中文（STG-03），兩邊說法一致
+export const QUOTE_STATUS = {
   draft: { label: '草稿', kind: 'neutral' },
   submitted: { label: '送核中', kind: 'warning' },
   approved: { label: '已核准', kind: 'success' },
@@ -13,6 +14,7 @@ const STATUS = {
   sent: { label: '已寄出', kind: 'info' },
   superseded: { label: '已取代', kind: 'neutral' },
 }
+const STATUS = QUOTE_STATUS
 const STEP_INDEX = { draft: 0, rejected: 0, submitted: 1, approved: 2, sent: 3 }
 const PENDING = '寄出時帶入'
 
