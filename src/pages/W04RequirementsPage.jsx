@@ -15,6 +15,7 @@ import ConflictList from '../features/requirements/ConflictList.jsx'
 import { confirmVersion, loadW04, refreshRequirement, saveChanges } from '../features/requirements/data.js'
 import FieldTable from '../features/requirements/FieldTable.jsx'
 import HistoryPanel from '../features/requirements/HistoryPanel.jsx'
+import StageMarks from '../features/quote/StageMarks.jsx'
 import { changesFrom } from '../features/requirements/view-core.js'
 import { supabase } from '../lib/supabase.js'
 import { useSession } from '../lib/session.js'
@@ -222,7 +223,10 @@ function W04Screen({ caseNo }) {
               <div className="app-stack">
                 <CheckPanel check={view.check} lock={view.lock} />
                 <ConflictList conflicts={view.conflicts} />
-                <HistoryPanel history={view.history} />
+                <HistoryPanel history={view.history}>
+                  {/* STG-01～STG-03：階段標記與結案（未成交）；標記或結案後重讀，異動紀錄與案件頁首才會跟著更新 */}
+                  <StageMarks caseNo={view.case.case_no} showHistory={false} onChanged={reload} />
+                </HistoryPanel>
               </div>
             </div>
           )}

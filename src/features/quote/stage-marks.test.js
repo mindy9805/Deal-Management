@@ -2,7 +2,7 @@
 // 規則：STG-01（依序、後三段業務標記、寄出後才能標記範圍確認）、STG-02（成交→已成交）、STG-03（異動紀錄）、PERM-03
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildStageMarks, loadStageMarks, markStage } from './stage-marks.js'
+import { buildStageMarks, closeCase, loadStageMarks, markStage, reasonError } from './stage-marks.js'
 
 const OWNER = 'p-owner'
 const base = (over = {}) => ({
@@ -157,4 +157,76 @@ test('標記被後端擋下時，照實顯示後端的原因（例：報價還�
   const client = fakeClient({}, { data: null, error: { code: '22023', message: '報價還沒寄出，不能標記客戶確認範圍' } })
   const r = await markStage({ client, caseId: 'c1', toStage: '範圍確認' })
   assert.deepEqual(r, { ok: false, error: '報價還沒寄出，不能標記客戶確認範圍' })
+})
+
+// ─── 結案（未成交）（STG-02、PERM-03、FLOW-02） ─────────────────────────
+
+test('結案：負責業務在任何階段、進行中或待補資料都能按（STG-02）', () => {
+  for (const stage of ['可行性評估', '提案', '範圍確認', '議價', '簽約']) {
+    for (const status of ['進行中', '待補資料']) {
+      const view = buildStageMarks(base({ caseRow: { ...base().caseRow, stage, status } }))
+      assert.equal(view.close.enabled, true, `${stage}／${status}`)
+      assert.equal(view.close.hint, null)
+    }
+  }
+  const view = buildStageMarks(base())
+  assert.equal(view.close.label, '結案（未成交）')
+  assert.equal(view.close.confirm, '確定把案件 T1-001 結案（未成交）嗎？結案後不能再標記階段。')
+})
+
+test('結案：不是負責業務、已成交、已結案、處理中都不能按，並說明原因', () => {
+  const other = buildStageMarks(base({ personId: 'p-mgr' }))
+  assert.equal(other.close.enabled, false)
+  assert.equal(other.close.hint, '只有這個案件的負責業務能結案')
+
+  const noOwner = buildStageMarks(base({ caseRow: { ...base().caseRow, owner_person_id: null } }))
+  assert.equal(noOwner.close.enabled, false, '還沒指派負責業務時誰都不能結案')
+
+  const won = buildStageMarks(base({ caseRow: { ...base().caseRow, stage: '簽約', status: '已成交' } }))
+  assert.equal(won.close.enabled, false)
+  assert.equal(won.close.hint, '案件已經是「已成交」，不能再結案')
+
+  const lost = buildStageMarks(base({ caseRow: { ...base().caseRow, status: '未成交結案', close_reason: '預算不足' } }))
+  assert.equal(lost.close.enabled, false)
+  assert.equal(lost.close.hint, '案件已經是「未成交結案」，不能再結案')
+  assert.equal(lost.close.reason, '預算不足', '已結案的顯示當時寫的原因')
+
+  assert.equal(buildStageMarks(base({ busy: true })).close.enabled, false)
+})
+
+test('結案原因：要寫、最多 500 字（和後端 close_case 同一套檢查，STG-02）', () => {
+  assert.equal(reasonError(''), '請寫未成交原因')
+  assert.equal(reasonError('   '), '請寫未成交原因')
+  assert.equal(reasonError(undefined), '請寫未成交原因')
+  assert.equal(reasonError('長'.repeat(501)), '未成交原因最多 500 字')
+  assert.equal(reasonError('長'.repeat(500)), null)
+  assert.equal(reasonError(' 預算不足 '), null)
+})
+
+test('異動紀錄：結案那一筆帶出原因（STG-03）', () => {
+  const view = buildStageMarks(base({
+    history: [{ id: 7, action: 'status', from_value: '進行中', to_value: '未成交結案', detail: { close_reason: '預算不足' }, at: 't', acting_person_id: OWNER, login_email: 'a' }],
+  }))
+  assert.equal(view.history[0].text, '狀態：進行中 → 未成交結案（原因：預算不足）')
+})
+
+test('讀資料時一起讀結案原因與異動紀錄的 detail', async () => {
+  const client = fakeClient({
+    cases: { single: { data: { id: 'c1', case_no: 'T1-001', stage: '提案', status: '未成交結案', owner_person_id: OWNER, close_reason: '預算不足' }, error: null } },
+    quotes: {}, audit_logs: {}, people: {},
+  })
+  const r = await loadStageMarks({ client, caseNo: 'T1-001' })
+  assert.equal(r.data.caseRow.close_reason, '預算不足')
+  assert.match(client.calls.find((c) => c.table === 'cases').cols, /close_reason/)
+  assert.match(client.calls.find((c) => c.table === 'audit_logs').cols, /detail/)
+})
+
+test('結案：呼叫 close_case(案件, 原因)，原因去掉前後空白；被擋下時照實顯示後端的原因', async () => {
+  const ok = fakeClient({}, { data: { case_no: 'T1-001', stage: '提案', status: '未成交結案', close_reason: '預算不足' }, error: null })
+  const r = await closeCase({ client: ok, caseId: 'c1', reason: ' 預算不足 ' })
+  assert.equal(r.ok, true)
+  assert.deepEqual(ok.calls[0], { rpc: 'close_case', args: { p_case_id: 'c1', p_reason: '預算不足' } })
+
+  const blocked = fakeClient({}, { data: null, error: { code: '42501', message: '只有這個案件的負責業務能結案' } })
+  assert.deepEqual(await closeCase({ client: blocked, caseId: 'c1', reason: '預算不足' }), { ok: false, error: '只有這個案件的負責業務能結案' })
 })

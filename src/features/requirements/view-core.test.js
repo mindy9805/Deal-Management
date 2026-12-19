@@ -271,6 +271,16 @@ test('buildHistory：案件本身的建立與狀態變更也寫成白話（STG-0
   assert.equal(rows[1].text, '建立案件')
 })
 
+test('buildHistory：階段標記與結案（未成交）也寫成白話，結案帶出原因（STG-01～STG-03）', () => {
+  const audit = [
+    { id: 1, entity: 'cases', action: 'stage', from_value: '提案', to_value: '範圍確認', detail: null, acting_person_id: 'p-sales', login_email: 'a@example.test', at: '2026-10-12T00:00:00+00:00' },
+    { id: 2, entity: 'cases', action: 'status', from_value: '進行中', to_value: '未成交結案', detail: { close_reason: '預算不足' }, acting_person_id: 'p-sales', login_email: 'a@example.test', at: '2026-10-13T00:00:00+00:00' },
+  ]
+  const rows = buildHistory(audit, people, defs)
+  assert.equal(rows[0].text, '案件狀態：進行中 → 未成交結案（原因：預算不足）')
+  assert.equal(rows[1].text, '階段：提案 → 範圍確認')
+})
+
 // ---------- 確認與鎖（REQ-11、FLOW-03）----------
 
 test('lockText：試算鎖住的原因逐項說白話，沒有原因時說已解鎖（REQ-11、REQ-14、INV-3）', () => {
